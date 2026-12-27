@@ -129,6 +129,8 @@ _Static_assert(sizeof(struct fsr3_block) == UBO_BYTES, "fsr3 block size");
 /* NG's own (bit 31, free in his resolve): the shadow hold's test with one sample only, as MOTION's FLAG_HOLD_LONE (the
  * setting hold_fix, its bit 8; shaders/fsr3/fi_resolve.comp) */
 #define F_HOLD_LONE  2147483648u
+/* PBZ (bit 30, free in prep): decode MotionBlur.VelocityFlatten polar (length, atan2/(2*pi)+0.5) to Cartesian B->A */
+#define F_PBZ_POLAR  1073741824u
 #ifdef NG_DEBUG_BUILD
 /* the resolve's views (the setting debug_view; shaders/fsr3/fi_resolve.comp): NG's own (bit 15, compiled in the debug
  * build only), and his two as they are (his switches fsr3-dbg, bit 11, and exitdebug, bit 23) */
@@ -510,10 +512,14 @@ int fsr3_flip_snapshot(struct cb_head *cb)
     const uint64_t number = snap_count;
     const uint32_t place = (uint32_t)(number % PREP_RING);
     struct fsr3_block block = { 0 };
-    block.flags = a->cut ? F_STALE | F_CUT : 0;
+    block.flags = (a->cut ? F_STALE | F_CUT : 0) | F_PBZ_POLAR;
     block.num_levels = OF_LEVELS, block.dir = gens_max, block.w = MW, block.h = MH;
     block.seq = (uint32_t)(number + TAG_BASE - 1);
-    block.rw = snap_w, block.rh = snap_h, block.pass = S_PREP;
+    const uint32_t vr = a->fov_last;
+    const uint32_t vw = vr >> 16, vh = vr & 0xffffu;
+    block.rw = (vw >= 640u && vw <= 2816u && vh >= 360u && vh <= 1584u) ? vw : snap_w;
+    block.rh = (vw >= 640u && vw <= 2816u && vh >= 360u && vh <= 1584u) ? vh : snap_h;
+    block.pass = S_PREP;
     copy(prep_block(set, place), &block, sizeof block);
     flush(prep_block(set, place), sizeof block);
     uint32_t words[NG_DISPATCH_MAX_WORDS];

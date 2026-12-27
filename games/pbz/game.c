@@ -21,6 +21,8 @@ const struct ng_game ng_game_pbz = {
     .image_end = 0xbf98000,
     .register_stub = 0x9058800,
     .register_slot = 0xb9812b8,
+    .pad_stub = 0x9057b00,
+    .pad_slot = 0xb980c38,
     .display_bytes = 33423360, /* 3840 x 2176 x 4, same as v0.3 BUF_BYTES */
     .launch_blocks = 6,        /* blocks 0,1,4,5 are NG's four scan-out buffers (2,3 are the test buffers): 4 blocks
                                 * gave only 2 shown, so 40 to 120 could add 1 frame, not 2 (core/show.c have >= 4) */
@@ -44,6 +46,7 @@ const struct ng_game ng_game_pbz = {
         .cvar_maxfps = 0xbe73058,     /* t.MaxFPS = 0.0 (v0.3 pbz-unlock) */
         .cvar_sync_interval = 0xbced820, /* rhi.SyncInterval = 1 (v0.3 pbz-unlock) */
         .cvar_vsync = 0xbc2fb80,      /* r.VSync = 1 (v0.3 pbz-unlock) */
+        .cvar_ui_alpha_mask = 0xbe0fcb0, /* r.Slate.UIAlphaMaskForFG = 1 */
     },
 
     /* PBZ's own frame-step unlock (v0.3 pbz-unlock was only CVars): the game stores the immediate 1/30 s into its

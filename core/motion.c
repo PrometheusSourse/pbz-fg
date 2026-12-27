@@ -426,6 +426,13 @@ int motion_flip_snapshot(struct cb_head *cb)
     uint32_t apply_words[16];
     const int apply_ok = ng_apply_words(a, apply_words);
     const uint32_t slot = (uint32_t)(snap_count % SLOTS);
+    const uint32_t vr = a->fov_last;
+    const uint32_t vw = vr >> 16, vh = vr & 0xffffu;
+    uint32_t sflags = MOTION_FLAG_PBZ_POLAR;
+    if (vw >= 640u && vw <= 2816u && vh >= 360u && vh <= 1584u)
+        sflags |= (vw & 0x3fffu) | ((vh & 0x3fffu) << 14u);
+    ((struct motion_block *)snap_block(set, slot))->flags = sflags;
+    flush(snap_block(set, slot), sizeof(struct motion_block));
     uint32_t words[NG_DISPATCH_MAX_WORDS];
     struct ng_words w = { words, words + NG_DISPATCH_MAX_WORDS, 0 };
     if (ng_emit_dispatch(&w, sh_of[SH_SNAP], code_at(SH_SNAP), (uint64_t)(uintptr_t)snap_table(set, slot),
@@ -487,6 +494,8 @@ static void snap_stage(uint32_t set, const uint32_t *words, uint32_t w, uint32_t
         block.render_w = (int32_t)w, block.render_h = (int32_t)h;
         block.display_w = (int32_t)shown_w, block.display_h = (int32_t)shown_h;
         block.cur = slot * w * h * 2;
+        if (pbz_direct_mode())
+            block.flags |= MOTION_FLAG_PBZ_POLAR;
         copy(snap_block(set, slot), &block, sizeof block);
         flush(snap_block(set, slot), sizeof block);
         uint8_t *const table = snap_table(set, slot);
@@ -649,6 +658,7 @@ int motion_ready(const uint32_t *buffers, uint32_t count, uint32_t index, int id
     /* FLAG_COUNTER is not set: no counter is in the game's frames any more. The text layer draws after the resolve,
      * and the older frame read here is its copy taken before the text went in (core/text.c, text_older) */
     uint32_t flags = (scene != SCENE_WARP ? FLAG_REAL : 0) | (scene == SCENE_MIX ? FLAG_MIX : 0) | (fresh && had_snapshot ? FLAG_PREV : 0) |
+                     (pbz_direct_mode() ? MOTION_FLAG_PBZ_POLAR : 0u) |
                      motion_rule_flags(NG_SW(&cfg, same_place), NG_SW(&cfg, hold_fix), NG_SW(&cfg, pan_fix));
     const uint64_t older = text_older(index);
 #ifdef NG_DEBUG_BUILD

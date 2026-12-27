@@ -534,40 +534,50 @@ void ui_frame(int is_real, int remade, int is_called, uint32_t added, uint32_t s
     last_frame = now;
     idle_run = called ? 0 : idle_run < IDLE_DROP ? idle_run + 1 : idle_run;
     const int idle = idle_run >= IDLE_DROP;
-    const int wanted = fit && u->magic == NG_UI_MAGIC && NG_SW(&cfg, ui_masks);
-    if ((have && (remade || !wanted || idle)) || gap) /* named anew, and proven readable anew, before it is read again */
-        forget(u, remade ? NG_UI_DROP_REMADE : idle && wanted ? NG_UI_DROP_MENU : NG_UI_DROP_REST);
-    const uint32_t gen = u->gen;
-    if (wanted && !idle && gen != seen_gen && !(gen & NG_UI_GEN_BUSY)) {
-        __asm__ volatile("" ::: "memory");
-        uint32_t w[8];
-        for (uint32_t i = 0; i < 8; i++)
-            w[i] = u->words[i];
-        const uint32_t from_want = u->gen_want, known = u->known;
-        __asm__ volatile("" ::: "memory");
-        if (u->gen == gen) { /* not torn: the loader marks gen busy before it writes the words */
-            seen_gen = gen;
-            drop(u); /* new words (or none: the image is gone) replace the old at once */
-            /* the buffer is taken with the first layer named; without it the layer is not used (no_room) */
-            const int named = gen && from_want == u->want && layer_fits(w);
-            if (named && !ui_take())
-                u->no_room++;
-            else if (named) {
-                copy(layer, w, sizeof layer);
-                have = 1, layer_known = known == 1;
-                u->used_gen = gen;
-                u->on = 0; /* until the check agrees in this session, or the next lines */
+    const int pbz_alpha = pbz_direct_mode() && shown_w == NG_UI_WIDTH && shown_h == NG_UI_HEIGHT;
+    const int wanted = fit && (pbz_alpha || u->magic == NG_UI_MAGIC) && NG_SW(&cfg, ui_masks);
+    if (pbz_alpha) {
+        if ((have && (remade || !wanted || idle)) || gap)
+            drop(u);
+        if (wanted && !idle && !have && ui_take())
+            have = 1;
+        if (have)
+            u->on = 1;
+    } else {
+        if ((have && (remade || !wanted || idle)) || gap) /* named anew, and proven readable anew, before it is read again */
+            forget(u, remade ? NG_UI_DROP_REMADE : idle && wanted ? NG_UI_DROP_MENU : NG_UI_DROP_REST);
+        const uint32_t gen = u->gen;
+        if (wanted && !idle && gen != seen_gen && !(gen & NG_UI_GEN_BUSY)) {
+            __asm__ volatile("" ::: "memory");
+            uint32_t w[8];
+            for (uint32_t i = 0; i < 8; i++)
+                w[i] = u->words[i];
+            const uint32_t from_want = u->gen_want, known = u->known;
+            __asm__ volatile("" ::: "memory");
+            if (u->gen == gen) { /* not torn: the loader marks gen busy before it writes the words */
+                seen_gen = gen;
+                drop(u); /* new words (or none: the image is gone) replace the old at once */
+                /* the buffer is taken with the first layer named; without it the layer is not used (no_room) */
+                const int named = gen && from_want == u->want && layer_fits(w);
+                if (named && !ui_take())
+                    u->no_room++;
+                else if (named) {
+                    copy(layer, w, sizeof layer);
+                    have = 1, layer_known = known == 1;
+                    u->used_gen = gen;
+                    u->on = 0; /* until the check agrees in this session, or the next lines */
+                }
             }
         }
+        /* a layer confirmed in an earlier session or earlier in this one (these exact words: the loader's uimask-ok list,
+         * written at the first agreeing check) is used at once and the self-checks go on: disagreeing checks turn it off for this session (distrust: the rules
+         * at DISAGREE_OFF), and "too little UI" never does (ps5-mvfg; the owner's Pro 2026-12-10: 3,404 of 3,623 checks said too little with the HUD mostly hidden,
+         * and the masks were on 249 frames of 5,150 while they waited for two agreeing in a row). With 10-bit buffers too:
+         * the layer is RGBA8 either way and its words the same (ps5-mvfg kept a list per mode; the owner's Pro, HDR, the same
+         * day: the masks on in half the frames, each drop waiting for two agreeing checks again) */
+        if (have && layer_known && !u->on && !distrust)
+            u->on = 1;
     }
-    /* a layer confirmed in an earlier session or earlier in this one (these exact words: the loader's uimask-ok list,
-     * written at the first agreeing check) is used at once and the self-checks go on: disagreeing checks turn it off for this session (distrust: the rules
-     * at DISAGREE_OFF), and "too little UI" never does (ps5-mvfg; the owner's Pro 2026-12-10: 3,404 of 3,623 checks said too little with the HUD mostly hidden,
-     * and the masks were on 249 frames of 5,150 while they waited for two agreeing in a row). With 10-bit buffers too:
-     * the layer is RGBA8 either way and its words the same (ps5-mvfg kept a list per mode; the owner's Pro, HDR, the same
-     * day: the masks on in half the frames, each drop waiting for two agreeing checks again) */
-    if (have && layer_known && !u->on && !distrust)
-        u->on = 1;
 
     /* the self-checks of earlier frames: their counts are in NG's memory a few frames later */
     for (uint32_t r = 0; r < 4; r++) {
@@ -687,7 +697,10 @@ static void table_for(uint32_t place, uint32_t i)
     const uint64_t buf_at = (uint64_t)(uintptr_t)buf, state_at = (uint64_t)(uintptr_t)gpu + OFF_UI_STATE;
     put_block(t, sh[i], 0, place_block(place));
     if (i == UI_MASK) {
-        put_layer(t, sh[i], 1);
+        if (pbz_direct_mode())
+            put_frame(t, sh[i], 1, newer_at);
+        else
+            put_layer(t, sh[i], 1);
         put_buffer(t, sh[i], 2, buf_at, (uint64_t)BUF_WORDS * 4);
     } else if (i == UI_MOTION0 || i == UI_MOTION1) {
         put_buffer(t, sh[i], 1, buf_at, (uint64_t)BUF_WORDS * 4);
@@ -717,25 +730,16 @@ uint32_t ui_passes(uint32_t stage, uint32_t place, uint32_t j, struct ui_pass ou
      * upscaler, and the setting asked again here so that ui_masks 0 plans it in no case */
     if (stage == UI_FIRST && have && called && buf && NG_SW(&cfg, ui_masks)) {
         out[n++] = (struct ui_pass){ UI_MASK, MW, NG_UI_HEIGHT };
-        out[n++] = (struct ui_pass){ UI_CHECK, 8, 8 };
+        if (!pbz_direct_mode())
+            out[n++] = (struct ui_pass){ UI_CHECK, 8, 8 };
     }
     if (stage == UI_BEFORE_RESOLVE && !real) {
-        /* the setting hud 0 and 1 (1: it only writes "up"); by the 8-bit mark. With 10-bit buffers the travel cue
-         * (ps5-mvfg runs his pass 7 there too), the element boxes' holds (UI_BOXES) and the minimap's size by B's
-         * mask (UI_MASK_B): it reads no mark there */
-        /* NG's own (ps5-mvfg has no Large panel): with the setting hud 2 it runs all the same while a UI layer is in
-         * use, for the minimap's size alone. That answer (ST_HUD's HUD_LARGE) is read whatever the HUD rules are: by
-         * UI motion for the box it holds still (shaders/motion/uimotion.comp), by POST's 10-bit pass for the box it
-         * does not sharpen (post_hud_answer in ui_frame), and by the resolve for the corner its vehicle rules and its
-         * shadow hold stay out of. Without the check all three took the Default panel's box for the Large panel. Its
-         * other answers stay unread there (the resolve's HUD rules are off without UI_HUD), and it writes no travel
-         * cue then (uihud.comp): the shadow hold stays on, as with hud 2 and no layer */
-        if ((flags & UI_HUD) || have)
-            out[n++] = (struct ui_pass){ UI_HUD0, 1, 1 };
-        /* half 1, the element boxes' votes: only where the game's mark cannot do their job (ps5-mvfg: HDR; hud_fix 4,
-         * the default). After half 0, which clears the votes (each pass behind a barrier, motion.c) */
-        if (flags & UI_BOXES)
-            out[n++] = (struct ui_pass){ UI_HUD1, HUD_GROUPS * 8u, 8 };
+        if (!pbz_direct_mode()) {
+            if ((flags & UI_HUD) || have)
+                out[n++] = (struct ui_pass){ UI_HUD0, 1, 1 };
+            if (flags & UI_BOXES)
+                out[n++] = (struct ui_pass){ UI_HUD1, HUD_GROUPS * 8u, 8 };
+        }
         if (flags & UI_MOTION) {
             out[n++] = (struct ui_pass){ UI_MOTION0, 120, 68 };
             out[n++] = (struct ui_pass){ UI_MOTION1, 120, 68 };

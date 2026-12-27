@@ -99,8 +99,9 @@ void main()
 void prep(uvec2 o)
 {
     /* each 720p texel covers rw / 1280 render texels a side (2 at 1440p, 1.5 at 1080p, 1 at 720p): 2x2 taps inside */
-    const float k = float(pc.rw) / float(MW);
+    const vec2 kv = vec2(float(pc.rw) / float(MW), float(pc.rh) / float(MH));
     const ivec2 hi = ivec2(pc.rw, pc.rh) - 1;
+    const bool pbz = (pc.flags & 1073741824u) != 0u;
     float bestNear = -1.0;
     float worstNear = 1e9;
     vec2 bestMv = vec2(0.0);
@@ -110,8 +111,12 @@ void prep(uvec2 o)
     {
         for (int dx = 0; dx < 2; ++dx)
         {
-            ivec2 q = min(ivec2((vec2(o) + vec2(dx, dy) * 0.5 + 0.25) * k), hi);
+            ivec2 q = min(ivec2((vec2(o) + vec2(dx, dy) * 0.5 + 0.25) * kv), hi);
+#ifndef FROM_SNAP
+            float d = pbz ? (texelFetch(depth_tex, q, 0).x * 0.5) : READ_DEPTH(q);
+#else
             float d = READ_DEPTH(q);
+#endif
             if (bad_float(d) || d < 0.0 || d > 1.0)
             {
                 cellBad = true;
@@ -130,6 +135,12 @@ void prep(uvec2 o)
             }
             else
             {
+                if (pbz)
+                {
+                    float ang = (mv.y - 0.5) * 6.28318530718;
+                    float plen = (mv.x > 0.0 && mv.x < 300.0) ? (mv.x * 4.0) : 0.0;
+                    mv = vec2(-cos(ang), -sin(ang)) * plen;
+                }
                 float m2 = dot(mv, mv);
                 if (m2 > float(pc.rw) * float(pc.rw))
                     atomicAdd(s_long, 1u);
@@ -152,7 +163,8 @@ void prep(uvec2 o)
         }
     }
 
-    vec2 mv4k = bestMv * vec2(3840.0 / float(pc.rw), 2160.0 / float(pc.rh)); // render px -> 4K px
+    /* PBZ VelocityFlatten already uses GetSecondaryViewRectSize() (3840x2160) */
+    vec2 mv4k = pbz ? bestMv : (bestMv * vec2(3840.0 / float(pc.rw), 2160.0 / float(pc.rh))); // render px -> 4K px
     if (bad_float(mv4k.x) || bad_float(mv4k.y))
     {
         cellBad = true;

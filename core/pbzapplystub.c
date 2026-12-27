@@ -35,7 +35,34 @@ uint64_t ng_pbzapplystub(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_
     p->words_at[NG_APPLY_DEPTH] = 0;
     p->pbz_hits[0] = 0;
     p->pbz_hits[1] = 0;
+    volatile uint32_t *mb_amt = 0, *mb_max = 0, *mb_ts = 0;
+    uint32_t old_amt = 0, old_max = 0, old_ts = 0;
+    if (p->fn_after && c >= 0x1000000000ull && c < 0x20000000000ull) {
+        const volatile int32_t *vr = (const volatile int32_t *)(uintptr_t)(c + 0x1d28ull);
+        const int32_t x0 = vr[0], y0 = vr[1], x1 = vr[2], y1 = vr[3];
+        if (x0 == 0 && y0 == 0 && x1 >= 640 && x1 <= 2816 && y1 >= 360 && y1 <= 1584) {
+            p->fov_last = ((uint32_t)x1 << 16) | (uint32_t)y1;
+            mb_amt = (volatile uint32_t *)(uintptr_t)(c + 0x1ae8ull);
+            mb_max = (volatile uint32_t *)(uintptr_t)(c + 0x1aecull);
+            old_amt = *mb_amt;
+            old_max = *mb_max;
+            *mb_amt = 0x3f000000u; /* 0.5f (works with Motion Blur OFF, exact 1/4-px scale -> *4.0 = 1.0x) */
+            *mb_max = 0x42c80000u; /* 100.0f (unclamped on fast jumps/combat) */
+            const uint64_t fam = *(const volatile uint64_t *)(uintptr_t)(c + 0x1d38ull);
+            if (fam >= 0x1000000000ull && fam < 0x20000000000ull) {
+                mb_ts = (volatile uint32_t *)(uintptr_t)(fam + 0x468ull);
+                old_ts = *mb_ts;
+                *mb_ts = 0x3f800000u; /* 1.0f (exact MotionBlurTimeScale, independent of TargetFPS/DeltaTime) */
+            }
+        }
+    }
     const uint64_t result = ((apply_fn)p->fn_original)(a, b, c, d, e, f);
+    if (mb_ts)
+        *mb_ts = old_ts;
+    if (mb_amt) {
+        *mb_amt = old_amt;
+        *mb_max = old_max;
+    }
     if (p->pbz_hits[0] && p->pbz_hits[1]) {
         /* the core reads the descriptors from these objects at the flip (core/pbz.c) */
         p->cut = 0;

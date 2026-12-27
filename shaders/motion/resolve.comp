@@ -199,7 +199,8 @@ void main()
     const float K = size.y / 2160.0;
     bool exactKeep = false; // the exact masks threw out both samples (or the only visible one): the nearer game frame
     bool cmpKeep = false;   // the compass's rule did (8-bit buffers): the nearer game frame too
-    const bool hudRules = (ui.flags & UI_HUD) != 0u && !exact;
+    const bool pbz = (ng.flags & FLAG_PBZ_POLAR) != 0u;
+    const bool hudRules = !pbz && (ui.flags & UI_HUD) != 0u && !exact;
 #if NG_HDR
     bool uiA = false, uiB = false;
     // the elements that are up (hud_fix 4: ps5-mvfg's boxes with 10-bit buffers; 0 without)
@@ -291,6 +292,18 @@ void main()
         uiB = uiB || panelB;
     }
 #endif
+    // PBZ built-in r.Slate.UIAlphaMaskForFG=1 writes a binary UI mask into backbuffer alpha (1=UI, 0=scene).
+    // Fallback when exact bitmasks + UI motion are not active.
+    if (pbz && !exact && moving) {
+        if (inA && cA.a > 60.0) {
+            uiA = true;
+            visA = false;
+        }
+        if (inB && cB.a > 60.0) {
+            uiB = true;
+            visB = false;
+        }
+    }
     // the exact masks: a sample whose read touches its frame's UI is not the world. Both, or the other not visible:
     // the nearer game frame
     bool sxA = false, sxB = false; // (debug view 18)
@@ -360,12 +373,12 @@ void main()
     // --- is this motion this pixel's? (hold.glsl) Not on the HUD: the UI rules below hold that ---
     // the shadow hold (with rule 5's sample like this place) while the player travels over the ground (ps5-mvfg's
     // travel cue, the HUD check's half 0), or always (hold_fix 4)
-    const bool travel = drive_hold((ng.flags & FLAG_HOLD_ALWAYS) != 0u, ui.frame, uist.w[ST_DRIVE]);
+    const bool travel = !pbz && drive_hold((ng.flags & FLAG_HOLD_ALWAYS) != 0u, ui.frame, uist.w[ST_DRIVE]);
     bool tHeld = false;
 #ifdef NG_DEBUG_BUILD
     int heldBy = 0, heldMiss = 0; // debug view 21: the hold's round, or what stopped hold_fix 16's rule (hold.glsl)
 #endif
-    if (!keep && !uiA && !uiB && float(p.y) >= 300.0 * K && !on_minimap(c, 40.0, K, mapLarge) && !passHold) {
+    if (!keep && !uiA && !uiB && (pbz || (float(p.y) >= 300.0 * K && !on_minimap(c, 40.0, K, mapLarge))) && !passHold) {
         // the player's car is looked for only while travelling
         float car_depth = 0.0;
         ivec2 car = ivec2(0);
@@ -554,6 +567,10 @@ void main()
     if (exact && (ui.flags & UI_MOTION) != 0u)
         drawn = ui_moved(c, t, size, nearUI, drawn_c, gone);
     if (exact && !gone && nearUI) {
+        o = nr;
+        rule = 11;
+    }
+    if (pbz && !exact && nr.a > 60.0) {
         o = nr;
         rule = 11;
     }

@@ -92,7 +92,8 @@ static inline int ng_apply_words(const struct ng_apply *a, uint32_t words[16])
 /* the blob: the loader patches the address of struct ng_apply over this value */
 #define NG_APPLYSTUB_PLACEHOLDER 0x5a5a474e3341505aull
 
-/* the PBZ CreateTexture capture stubs: the loader patches the address of struct ng_apply over this */
-#define NG_PBZCAP_PLACEHOLDER 0x5a5a474e50425a43ull
+/* the PBZ CreateTexture capture stubs: the loader patches struct ng_apply and CreateTexture over these */
+#define NG_PBZCAP_PLACEHOLDER        0x5a5a474e50425a43ull
+#define NG_PBZCAP_CREATE_PLACEHOLDER 0x5a5a474e50424354ull
 
 #endif

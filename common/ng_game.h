@@ -86,6 +86,7 @@ struct ng_game {
         uint32_t cvar_tsr_async, cvar_mb_amount, cvar_mb_max;
         uint32_t cvar_rt_pool, cvar_rdg_transient;
         uint32_t cvar_maxfps, cvar_sync_interval, cvar_vsync; /* PBZ's UE5 frame-cap unlock (v0.3 pbz-unlock) */
+        uint32_t cvar_ui_alpha_mask; /* r.Slate.UIAlphaMaskForFG: binary UI mask in backbuffer alpha */
     } direct;
 
     /* The render size and the output changed while the game runs, through the game's own device reset, and the

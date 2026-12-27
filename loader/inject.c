@@ -1668,9 +1668,9 @@ struct hooks {
     /* the direct upscaler's code patches (ng_game.direct): what the game held, for the end */
     int apply_direct;
     uint8_t apply_call_was[5], apply_depth_was[5], apply_motion_was[5], apply_branch_was[2];
-    uint64_t apply_cvar_shadow[7];
-    uint32_t apply_cvar_was[7][2];
-    int apply_cvar_on[7];
+    uint64_t apply_cvar_shadow[8];
+    uint32_t apply_cvar_was[8][2];
+    int apply_cvar_on[8];
     int apply_transient_on;         /* r.RDG.TransientAllocator direct int, if written */
     uint32_t apply_transient_was;
     struct ng_place_hold taken;          /* NG's bytes at apply_stub_at (held early, or the blobs): the end clears them */
@@ -1679,13 +1679,13 @@ struct hooks {
 /* build the upscaler's piece: its apply blob, then the size blob of the live render, then for a direct upscaler the
  * two CreateTexture capture blobs. The placeholders of every blob are patched with the block addresses. 1 = every
  * required placeholder was found once. */
-static int apply_piece_build(const struct ng_game *game, uint64_t block_at, uint64_t live_at, uint8_t *blob,
-                             size_t cap, unsigned *size_off, unsigned *depth_off, unsigned *motion_off)
+static int apply_piece_build(const struct ng_game *game, uint64_t block_at, uint64_t live_at, uint64_t create_at,
+                             uint8_t *blob, size_t cap, unsigned *size_off, unsigned *depth_off, unsigned *motion_off)
 {
     const unsigned len = apply_piece_len(game);
     const unsigned ab_len = apply_blob_len(game);
     const uint64_t mark = NG_APPLYSTUB_PLACEHOLDER, size_mark = NG_SIZESTUB_PLACEHOLDER,
-                     cap_mark = NG_PBZCAP_PLACEHOLDER;
+                     cap_mark = NG_PBZCAP_PLACEHOLDER, create_mark = NG_PBZCAP_CREATE_PLACEHOLDER;
     int marks = 0, size_marks = 0;
     if (len > cap)
         return 0;
@@ -1709,18 +1709,26 @@ static int apply_piece_build(const struct ng_game *game, uint64_t block_at, uint
         *motion_off = apply_cap_motion_off(game);
         memcpy(blob + *depth_off, ng_pbzcap_depth_bin, ng_pbzcap_depth_bin_len);
         memcpy(blob + *motion_off, ng_pbzcap_motion_bin, ng_pbzcap_motion_bin_len);
-        int dm = 0, mm = 0;
-        for (unsigned i = 0; i + 8 <= ng_pbzcap_depth_bin_len; i++)
+        int dm = 0, mm = 0, dc = 0, mc = 0;
+        for (unsigned i = 0; i + 8 <= ng_pbzcap_depth_bin_len; i++) {
             if (!memcmp(blob + *depth_off + i, &cap_mark, 8)) {
                 memcpy(blob + *depth_off + i, &block_at, 8);
                 dm++;
+            } else if (!memcmp(blob + *depth_off + i, &create_mark, 8)) {
+                memcpy(blob + *depth_off + i, &create_at, 8);
+                dc++;
             }
-        for (unsigned i = 0; i + 8 <= ng_pbzcap_motion_bin_len; i++)
+        }
+        for (unsigned i = 0; i + 8 <= ng_pbzcap_motion_bin_len; i++) {
             if (!memcmp(blob + *motion_off + i, &cap_mark, 8)) {
                 memcpy(blob + *motion_off + i, &block_at, 8);
                 mm++;
+            } else if (!memcmp(blob + *motion_off + i, &create_mark, 8)) {
+                memcpy(blob + *motion_off + i, &create_at, 8);
+                mc++;
             }
-        if (dm != 1 || mm != 1)
+        }
+        if (dm != 1 || mm != 1 || dc != 1 || mc != 1)
             return 0;
     }
     return marks == 1 && size_marks == 1;
@@ -1774,7 +1782,7 @@ static int pbz_direct_hook(struct ng_inject_result *r, struct hooks *h)
     }
     uint8_t blob[APPLY_PIECE_MAX];
     unsigned size_off = 0, depth_off = 0, motion_off = 0;
-    if (!apply_piece_build(game, h->apply_at, h->shared_at + NG_LIVE_OFFSET, blob, sizeof blob, &size_off,
+    if (!apply_piece_build(game, h->apply_at, h->shared_at + NG_LIVE_OFFSET, create, blob, sizeof blob, &size_off,
                            &depth_off, &motion_off)) {
         ng_bb_nosync("probe: PBZ direct: the apply piece's placeholders did not match");
         return 0;
@@ -1841,13 +1849,13 @@ static int pbz_direct_hook(struct ng_inject_result *r, struct hooks *h)
         }
         return 0;
     }
-    const uint32_t cvar_value[7] = { 0u, 0u, 0xbf800000u, 3500u, 0u, 1u, 1u }; /* async 0, MB amount 0, MB max -1, RT pool 3500 (skipped), t.MaxFPS 0, rhi.SyncInterval 1, r.VSync 1 */
-    const uint32_t cvar_object[7] = { game->direct.cvar_tsr_async, game->direct.cvar_mb_amount,
+    const uint32_t cvar_value[8] = { 0u, 0u, 0xbf800000u, 3500u, 0u, 1u, 1u, 1u }; /* async 0, MB amount 0, MB max -1, RT pool 3500 (skipped), t.MaxFPS 0, rhi.SyncInterval 1, r.VSync 1, r.Slate.UIAlphaMaskForFG 1 */
+    const uint32_t cvar_object[8] = { game->direct.cvar_tsr_async, game->direct.cvar_mb_amount,
                                       game->direct.cvar_mb_max, 0u /* r.RenderTargetPoolMin left at stock to avoid FrameBuffer OOM */,
                                       game->direct.cvar_maxfps, game->direct.cvar_sync_interval,
-                                      game->direct.cvar_vsync };
+                                      game->direct.cvar_vsync, game->direct.cvar_ui_alpha_mask };
     const int force_no_transient = access("/data/ps5-fg-ng/pbz-no-transient", F_OK) == 0;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         h->apply_cvar_on[i] = -1;
         if (!no_cvars && cvar_object[i])
             h->apply_cvar_on[i] = cvar_set(pid, h->base + cvar_object[i], cvar_value[i], &h->apply_cvar_shadow[i],
@@ -1930,7 +1938,7 @@ static int pbz_direct_unhook(pid_t pid, struct hooks *h)
         } else if (memcmp(now, h->apply_branch_was, 2) != 0)
             ok = 0;
     }
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 8; i++)
         if (h->apply_cvar_on[i] > 0 && h->apply_cvar_shadow[i]) {
             (void)wr(pid, h->apply_cvar_shadow[i], &h->apply_cvar_was[i][0], 4);
             (void)wr(pid, h->apply_cvar_shadow[i] + 4, &h->apply_cvar_was[i][1], 4);
@@ -1955,7 +1963,7 @@ static void hooks_in(struct ng_inject_result *r, struct hooks *h)
         uint8_t blob[APPLY_PIECE_MAX];
         unsigned size_off = 0, depth_off = 0, motion_off = 0;
         const uint64_t live_at = h->shared_at + NG_LIVE_OFFSET;
-        const int built = apply_piece_build(game, h->apply_at, live_at, blob, sizeof blob, &size_off, &depth_off,
+        const int built = apply_piece_build(game, h->apply_at, live_at, 0, blob, sizeof blob, &size_off, &depth_off,
                                             &motion_off);
         h->apply_slot = h->base + r->upscaler_table + 8ull * game->upscaler_slot;
         h->apply_original = h->base + r->upscaler_apply;

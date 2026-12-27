@@ -19,11 +19,28 @@ void main()
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, ng.render_size)))
         return;
-    vec2 m = texelFetch(motion, p, 0).xy;
+    ivec2 q = ivec2((vec2(p) + 0.5) / vec2(ng.render_size) * vec2(textureSize(depth, 0)));
+    vec2 m;
+    float dscale = 1.0;
+    if ((ng.flags & FLAG_PBZ_POLAR) != 0u)
+    {
+        uint vw = ng.flags & 0x3fffu;
+        uint vh = (ng.flags >> 14u) & 0x3fffu;
+        ivec2 vsz = (vw >= 640u && vh >= 360u) ? ivec2(int(vw), int(vh)) : ng.render_size;
+        ivec2 sp = clamp(ivec2((vec2(p) + 0.5) / vec2(ng.render_size) * vec2(vsz)), ivec2(0), vsz - 1);
+        m = texelFetch(motion, sp, 0).xy;
+        float ang = (m.y - 0.5) * 6.28318530718;
+        float plen = (m.x > 0.0 && m.x < 300.0) ? (m.x * 4.0) : 0.0;
+        /* GetVelocityFlattenParameters scales by GetSecondaryViewRectSize() (= display_size 3840x2160), not ViewRect */
+        m = vec2(-cos(ang), -sin(ang)) * plen * (vec2(ng.render_size) / vec2(ng.display_size));
+        q = sp;
+        dscale = 0.5; /* PBZ NEAR=0.10m vs NG NEAR=0.05m */
+    } else {
+        m = texelFetch(motion, p, 0).xy;
+    }
     if (any(isnan(m)) || any(isinf(m)))
         m = vec2(-10000.0);
-    ivec2 q = ivec2((vec2(p) + 0.5) / vec2(ng.render_size) * vec2(textureSize(depth, 0)));
     uint i = ng.cur + uint(p.y * ng.render_size.x + p.x) * 2u;
     snap.data[i] = packHalf2x16(m);
-    snap.data[i + 1u] = floatBitsToUint(texelFetch(depth, q, 0).x);
+    snap.data[i + 1u] = floatBitsToUint(texelFetch(depth, q, 0).x * dscale);
 }

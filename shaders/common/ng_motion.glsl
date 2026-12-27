@@ -63,6 +63,7 @@ const uint FLAG_HOLD_LONE = 0x4000000u; // hold_fix 8: one sample only, far off 
 const uint FLAG_HOLD_DIM = 0x8000000u;  // hold_fix 16: the hold's tests on means in the dark by a share of the light (hold.glsl)
 const uint FLAG_HOLD_PIXEL = 0x10000000u; // hold_fix 32: the hold's test on the pixel's samples also needs one side clearly darker
 const uint FLAG_PASS_RING = 0x2000000u; // pan_fix 64: the dilation's ring takes the motion of what is seen there (fill.glsl)
+const uint FLAG_PBZ_POLAR = 0x40000000u; // PBZ MotionBlur.VelocityFlatten (R11G11B10_FLOAT polar -> Cartesian B->A)
 
 const float NEAR = 0.05;
 const uint EMPTY = 0u, FILLED = 1u, SCATTERED = 2u; // a field cell's state
