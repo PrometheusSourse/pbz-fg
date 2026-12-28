@@ -31,8 +31,6 @@ Tested on base PS5 (FW `5.50`) and base PS5 / PS5 Slim (FW `13.60`), Quality mod
 2. Send `pbz-fg-v0.4.2.elf` from [Releases](https://github.com/newHeath/pbz-fg/releases) to port `9021`. The loader stays resident across game starts and automatically creates `/data/ps5-fg-ng/settings.txt` with tested defaults.
 3. Launch Phantom Blade Zero, set **Quality** mode and **Motion Blur Off**, and enter gameplay.
 
-To stop the resident loader, create `/data/ps5-fg-ng/stop`. If a run ends early after a crash, delete `/data/ps5-fg-ng/state/unhealthy` before relaunching.
-
 ## Settings (optional)
 
 The loader creates `/data/ps5-fg-ng/settings.txt` automatically on first run with tested defaults (`generator=0`, `pace_grid=2`, `hdr=1`, `anti_lag=0`). You can edit it live via FTP or a PS5 file manager if you want to customize:
