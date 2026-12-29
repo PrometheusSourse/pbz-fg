@@ -1,13 +1,16 @@
 # ps5-framegen-ng - build
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-#   make test            host tests, release and debug flavour
+#   make test            PBZ and shared host tests (release and debug)
 #   make gen             generated files: shader switch block, docs/SWITCHES.md
-#   make core test-inject  the in-game stub and core, and their run on the PC against a stand-in game and GPU
+#   make test-pbz        PBZ host regressions, including translated shaders
+#   make check-spirv      compile and validate both shader variants without PSBC
+#   make check-core       compile the freestanding core sources without linking
+#   make test-inject      standalone x86-64 stub tests (requires LLVM and LLD)
 #   make shaders         every .comp -> SPIR-V -> PS5 GPU code (needs glslangValidator, spirv-opt, PSBC_DIR)
 #   make loader          the payload ELF, both flavours (needs PS5_PAYLOAD_SDK)
 #   make check-release   proves that no debug text, and none of the debug build's pause pictures, is inside a release file
-#   make all             everything above
+#   make all             shaders, core and loader
 #
 # Two flavours of everything, in build/release and build/debug. The debug flavour defines NG_DEBUG_BUILD;
 # nothing else differs in the build.
@@ -15,13 +18,15 @@
 BUILD   ?= build
 HOSTCC  ?= cc
 HOSTCXX ?= c++
+# Pin floating point contraction for reproducible shader reference images.
+HOSTCXXFLAGS ?= -std=gnu++20 -ffp-contract=off
 PY      ?= python3 -I
 WARN    := -Wall -Wextra -Werror
 FLAVOURS := release debug
 DEF_release :=
 DEF_debug   := -DNG_DEBUG_BUILD
 
-SWITCH_SRC := switches/switches.def common/ng_switch.h common/ng_switch.c
+SWITCH_SRC := switches/pbz.def switches/switches.def common/ng_switch.h common/ng_switch.c
 COMMON_C   := common/ng_switch.c
 PATCH_C    := loader/patch.c loader/xml.c games/patch_sets.c
 GAMETAB_C  := loader/gametab.c loader/reset.c games/gametabs.c
@@ -41,7 +46,7 @@ WEB_C      := loader/web.c common/ng_qr.c
 # tree: `make gen-card` makes them again (Pillow and the font Ubuntu Sans). Here, before the rules that use them
 CARD_GLYPHS  := assets/card_glyphs.bin
 CARD_LICENCE := assets/card_glyphs.LICENCE.txt
-WEB_SRC    := web/index.html tools/gen_webui.py switches/switches.def
+WEB_SRC    := web/index.html tools/gen_webui.py switches/switches.def switches/pbz.def
 LIFE_C     := loader/life.c loader/blackbox.c
 LOADER_C   := loader/main.c loader/inject.c $(LIFE_C) loader/place.c loader/sensors.c loader/uiscan.c loader/text.c games/games.c games/pbz/game.c $(COMMON_C) $(PATCH_C) \
               $(GAMETAB_C) loader/extras.c $(EXTRAS_C) loader/live.c loader/budget.c $(WEB_C)
@@ -65,18 +70,74 @@ $(BUILD)/debug/gen/ng_switches.glsl: switches/switches.def tools/gen_switches.py
 
 # --- host tests ---
 test: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/switch_test.ok) $(BUILD)/host/gpu_test.ok $(BUILD)/host/place_test.ok \
-      $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/patch_test.ok) $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/gametab_test.ok) \
-      $(BUILD)/host/gametab_gen_test.ok $(BUILD)/host/text_test.ok $(BUILD)/host/fence_test.ok $(BUILD)/host/undo_test.ok $(BUILD)/host/hold_test.ok $(BUILD)/host/blackbox_test.ok $(BUILD)/host/uiscan_test.ok $(BUILD)/host/budget_test.ok $(BUILD)/host/hud_test.ok $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/extras_test.ok) \
+      $(BUILD)/host/text_test.ok $(BUILD)/host/fence_test.ok $(BUILD)/host/undo_test.ok $(BUILD)/host/hold_test.ok $(BUILD)/host/blackbox_test.ok $(BUILD)/host/uiscan_test.ok $(BUILD)/host/budget_test.ok $(BUILD)/host/hud_test.ok $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/extras_test.ok) \
       $(BUILD)/host/qr_test.ok $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/web_test.ok) \
       $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/life_test.ok) $(BUILD)/host/layout_test.ok $(BUILD)/host/spare_test.ok $(BUILD)/host/antilag_test.ok \
-      $(BUILD)/host/fx_test.ok $(BUILD)/host/pause_image_test.ok $(BUILD)/host/motion_test.ok $(BUILD)/host/fsr3_hud_test.ok \
+      $(BUILD)/host/fx_test.ok $(BUILD)/host/motion_test.ok $(BUILD)/host/fsr3_hud_test.ok \
       $(BUILD)/host/fsr3_uimo_test.ok $(BUILD)/host/fsr3_shadow_test.ok $(BUILD)/host/sensors_test.ok \
       $(BUILD)/host/post_test.ok
 
+# PBZ-specific checks exercise real capture/UI decisions with synthetic inputs.
+.PHONY: test-pbz
+test: test-pbz
+test-pbz: $(BUILD)/host/pbz_frame_test.ok $(BUILD)/host/pbz_ui_test.ok $(BUILD)/host/pbz_shaders.ok
+
+$(BUILD)/host/pbz_frame_test.ok: tests/host/pbz_frame_test.c core/pbz.c $(wildcard core/*.h common/*.h) $(SWITCH_SRC)
+	@mkdir -p $(@D)
+	$(HOSTCC) -O2 $(WARN) -I. -o $(@:.ok=) $<
+	$(@:.ok=)
+	@touch $@
+
+$(BUILD)/host/pbz_ui_test.ok: tests/host/pbz_ui_test.c core/ui.c $(wildcard core/*.h common/*.h) $(SWITCH_SRC) \
+                              games/pbz/game.c loader/uiscan.c loader/uiscan.h gpu/ng_gpu_words.c gpu/ng_gpu.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -O2 $(WARN) -I. -o $(@:.ok=) $< games/pbz/game.c loader/uiscan.c gpu/ng_gpu_words.c
+	$(@:.ok=)
+	@touch $@
+
+$(BUILD)/host/pbz_shaders.ok: tests/host/pbz_snap_test.cpp tests/host/pbz_scene_test.cpp tests/host/pbz_hud_test.cpp tests/host/pbz_resolve_test.cpp tests/host/pbz_prep_test.cpp tests/host/glsl.hpp tools/glsl2cpp.py \
+                              shaders/motion/snap.comp shaders/motion/uimotion.comp shaders/motion/uihud.comp shaders/motion/scatter.comp \
+                              shaders/motion/resolve.comp shaders/fsr3/fi_mv_prep.comp shaders/fsr3/fi_resolve.comp \
+                              $(wildcard shaders/motion/*.glsl shaders/fsr3/*.glsl shaders/common/*.glsl)
+	@mkdir -p $(@D)/pbz
+	$(PY) tools/glsl2cpp.py shaders/motion/snap.comp pass_snap $(@D)/pbz/snap.cpp
+	$(PY) tools/glsl2cpp.py shaders/motion/uimotion.comp pass_uimo0 $(@D)/pbz/uimo0.cpp -DHALF=0
+	$(PY) tools/glsl2cpp.py shaders/motion/uimotion.comp pass_uimo1 $(@D)/pbz/uimo1.cpp -DHALF=1
+	$(PY) tools/glsl2cpp.py shaders/motion/uihud.comp pass_check $(@D)/pbz/check.cpp -DHALF=2
+	$(PY) tools/glsl2cpp.py shaders/motion/scatter.comp pass_keys $(@D)/pbz/keys.cpp
+	$(PY) tools/glsl2cpp.py shaders/motion/scatter.comp pass_write $(@D)/pbz/write.cpp -DWRITE=1
+	$(PY) tools/glsl2cpp.py shaders/fsr3/fi_mv_prep.comp pass_fsr3_prep $(@D)/pbz/fsr3_prep.cpp
+	$(PY) tools/glsl2cpp.py shaders/motion/resolve.comp pass_mo_resolve $(@D)/pbz/mo_resolve.cpp -DNG_HDR=1
+	$(PY) tools/glsl2cpp.py shaders/fsr3/fi_resolve.comp pass_fsr3_resolve $(@D)/pbz/fsr3_resolve.cpp -DHW_HDR=1
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(@D)/pbz/mo_resolve.o $(@D)/pbz/mo_resolve.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(@D)/pbz/fsr3_resolve.o $(@D)/pbz/fsr3_resolve.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -Itests/host -I$(@D)/pbz -o $(@D)/pbz/scene tests/host/pbz_scene_test.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -Itests/host -I$(@D)/pbz -o $(@D)/pbz/snap tests/host/pbz_snap_test.cpp $(@D)/pbz/keys.cpp $(@D)/pbz/write.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -Itests/host -I$(@D)/pbz -o $(@D)/pbz/hud tests/host/pbz_hud_test.cpp $(@D)/pbz/uimo1.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -Itests/host -I$(@D)/pbz -o $(@D)/pbz/prep tests/host/pbz_prep_test.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -Itests/host -I$(@D)/pbz -o $(@D)/pbz/resolve tests/host/pbz_resolve_test.cpp $(@D)/pbz/mo_resolve.o $(@D)/pbz/fsr3_resolve.o
+	$(@D)/pbz/snap
+	$(@D)/pbz/scene
+	$(@D)/pbz/hud
+	$(@D)/pbz/prep
+	$(@D)/pbz/resolve
+	@touch $@
+
+# The inherited generator and patch fixtures reference a profile absent from the PBZ distribution.
+ifneq ($(wildcard games/gta6/game.c),)
+test: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/patch_test.ok $(BUILD)/$(f)/host/gametab_test.ok) \
+      $(BUILD)/host/gametab_gen_test.ok $(BUILD)/host/pause_image_test.ok
+test-inject: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/inject_test.ok $(BUILD)/$(f)/host/live_test.ok)
+endif
+
 # the pause image's texels (tools/gen_pause_image.py checks its own output), as C arrays for the loader
-$(PAUSE_BINS) &: tools/gen_pause_image.py tools/gen_sunset.py tools/gen_font.py
+$(PAUSE_BINS): $(BUILD)/pause-images.ok
+	@test -s $@ || { echo "Missing $@. Rebuild $(BUILD)/pause-images.ok"; exit 1; }
+
+$(BUILD)/pause-images.ok: tools/gen_pause_image.py tools/gen_sunset.py tools/gen_font.py
 	@mkdir -p $(BUILD)
 	$(PY) tools/gen_pause_image.py $(PAUSE_BINS)
+	@touch $@
 
 $(BUILD)/gen/pause_%_bin.c: $(BUILD)/pause_%.bin tools/bin2c.py
 	@mkdir -p $(@D)
@@ -152,7 +213,7 @@ $(BUILD)/host/undo_test.ok: tests/host/undo_test.c loader/undo.h common/ng_injec
 # the test's clock in clock_gettime's place
 $(BUILD)/host/sensors_test.ok: tests/host/sensors_test.c tests/host/stub/ps5/kernel.h loader/sensors.c loader/sensors.h
 	@mkdir -p $(@D)
-	$(HOSTCC) -O1 -g $(WARN) -Itests/host/stub -Wl,--wrap=clock_gettime -o $(@:.ok=) tests/host/sensors_test.c loader/sensors.c
+	$(HOSTCC) -O1 -g $(WARN) -Itests/host/stub -Dclock_gettime=__wrap_clock_gettime -o $(@:.ok=) tests/host/sensors_test.c loader/sensors.c
 	$(@:.ok=)
 	@touch $@
 
@@ -192,9 +253,9 @@ $(BUILD)/host/uiscan_test.ok: tests/host/uiscan_test.c loader/uiscan.c loader/ui
 
 # the game's own count of its GPU memory (loader/budget.c) against a stand-in game: read only behind the profile's
 # proofs, a line when the most so far grew or the check's mark was seen
-$(BUILD)/host/budget_test.ok: tests/host/budget_test.c loader/budget.c loader/budget.h games/gta6/game.c common/ng_game.h
+$(BUILD)/host/budget_test.ok: tests/host/budget_test.c loader/budget.c loader/budget.h games/pbz/game.c common/ng_game.h
 	@mkdir -p $(@D)
-	$(HOSTCC) -O1 -g $(WARN) -o $(@:.ok=) tests/host/budget_test.c loader/budget.c games/gta6/game.c
+	$(HOSTCC) -O1 -g $(WARN) -o $(@:.ok=) tests/host/budget_test.c loader/budget.c games/pbz/game.c
 	$(@:.ok=)
 	@touch $@
 
@@ -262,9 +323,9 @@ $(BUILD)/text_sunset.bin: tools/gen_sunset.py tools/gen_font.py
 	@mkdir -p $(@D)
 	$(PY) tools/gen_sunset.py $@
 
-$(BUILD)/host/place_test.ok: tests/host/place_test.c loader/place.c loader/place.h games/gta6/game.c common/ng_game.h
+$(BUILD)/host/place_test.ok: tests/host/place_test.c loader/place.c loader/place.h games/pbz/game.c common/ng_game.h
 	@mkdir -p $(@D)
-	$(HOSTCC) -O1 -g $(WARN) -o $(@:.ok=) tests/host/place_test.c loader/place.c games/gta6/game.c
+	$(HOSTCC) -O1 -g $(WARN) -o $(@:.ok=) tests/host/place_test.c loader/place.c games/pbz/game.c
 	$(@:.ok=)
 	@touch $@
 
@@ -287,9 +348,9 @@ $(BUILD)/host/motion_test.ok: tests/host/motion_test.cpp tests/host/glsl.hpp tes
 	@set -e; for p in $(MOTION_HOST); do \
 	    n=$${p%%:*}; r=$${p#*:}; f=$${r%%:*}; d=$${r#$$f}; d=$$(echo "$$d" | tr ':' ' '); \
 	    $(PY) tools/glsl2cpp.py shaders/motion/$$f pass_$$n $(BUILD)/host/motion/$$n.cpp $$d; \
-	    $(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/motion/$$n.o $(BUILD)/host/motion/$$n.cpp; \
+	    $(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/motion/$$n.o $(BUILD)/host/motion/$$n.cpp; \
 	done
-	$(HOSTCXX) -std=gnu++20 -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/motion_test.cpp \
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/motion_test.cpp \
 	    $(foreach p,$(MOTION_HOST),$(BUILD)/host/motion/$(firstword $(subst :, ,$(p))).o)
 	$(@:.ok=)
 	@touch $@
@@ -302,9 +363,9 @@ $(BUILD)/host/post_test.ok: tests/host/post_test.cpp tests/host/glsl.hpp tools/g
 	@set -e; for n in 0 1; do \
 	    $(PY) tools/glsl2cpp.py shaders/post/sharpen.comp pass_sharpen$$n $(BUILD)/host/post/sharpen$$n.cpp -DNG_HDR=$$n \
 	        -I$(BUILD)/release/gen; \
-	    $(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/post/sharpen$$n.o $(BUILD)/host/post/sharpen$$n.cpp; \
+	    $(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/post/sharpen$$n.o $(BUILD)/host/post/sharpen$$n.cpp; \
 	done
-	$(HOSTCXX) -std=gnu++20 -O2 -g $(WARN) -Itests/host -I$(BUILD)/release/gen -o $(@:.ok=) tests/host/post_test.cpp \
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -g $(WARN) -Itests/host -I$(BUILD)/release/gen -o $(@:.ok=) tests/host/post_test.cpp \
 	    $(BUILD)/host/post/sharpen0.o $(BUILD)/host/post/sharpen1.o
 	$(@:.ok=)
 	@touch $@
@@ -313,13 +374,13 @@ $(BUILD)/host/post_test.ok: tests/host/post_test.cpp tests/host/glsl.hpp tools/g
 # MV-corruption counters' place in the tags (shaders/fsr3/fsr3_mvc.glsl) with the prep a frame ahead of the flip
 $(BUILD)/host/fsr3_hud_test.ok: tests/host/fsr3_hud_test.cpp tests/host/glsl.hpp tools/glsl2cpp.py shaders/fsr3/hud.comp \
                                 shaders/fsr3/fsr3_block.glsl shaders/fsr3/fsr3_mvc.glsl shaders/fsr3/fi_resolve.comp \
-                                shaders/fsr3/fi_mv_prep.comp core/fsr3.c
+                                shaders/fsr3/fi_mv_prep.comp shaders/common/ng_hud.glsl shaders/common/pbz_motion.glsl core/fsr3.c
 	@mkdir -p $(BUILD)/host/fsr3
 	@set -e; for n in 0 1; do \
 	    $(PY) tools/glsl2cpp.py shaders/fsr3/hud.comp pass_hud$$n $(BUILD)/host/fsr3/hud$$n.cpp -DHALF=$$n; \
-	    $(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/hud$$n.o $(BUILD)/host/fsr3/hud$$n.cpp; \
+	    $(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/hud$$n.o $(BUILD)/host/fsr3/hud$$n.cpp; \
 	done
-	$(HOSTCXX) -std=gnu++20 -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/fsr3_hud_test.cpp \
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/fsr3_hud_test.cpp \
 	    $(BUILD)/host/fsr3/hud0.o $(BUILD)/host/fsr3/hud1.o
 	$(@:.ok=) shaders/fsr3/fi_resolve.comp core/fsr3.c shaders/fsr3/fi_mv_prep.comp
 	@touch $@
@@ -388,10 +449,10 @@ $(foreach f,$(FLAVOURS),$(eval $(call EXTRAS_TEST,$(f))))
 # the resident loader's life (loader/life.c): one loader, the starts left alone, the skip, the notifications, against a
 # stand-in system. The test writes its files into $(BUILD)/<flavour>/host/life and replaces them on each run
 define LIFE_TEST
-$(BUILD)/$(1)/host/life_test.ok: tests/host/life_test.c $(LIFE_C) loader/life.h loader/inject.h games/gta6/game.c \
+$(BUILD)/$(1)/host/life_test.ok: tests/host/life_test.c $(LIFE_C) loader/life.h loader/inject.h games/pbz/game.c \
                                  loader/preset.c loader/preset.h $(wildcard common/*.h) $(SWITCH_SRC)
 	@mkdir -p $$(@D)/life
-	$(HOSTCC) -O1 -g $(WARN) $(DEF_$(1)) -o $$(@:.ok=) tests/host/life_test.c $(LIFE_C) loader/preset.c games/gta6/game.c \
+	$(HOSTCC) -O1 -g $(WARN) $(DEF_$(1)) -o $$(@:.ok=) tests/host/life_test.c $(LIFE_C) loader/preset.c games/pbz/game.c \
 	    $(COMMON_C)
 	$$(@:.ok=) $$(@D)/life
 	@touch $$@
@@ -423,25 +484,31 @@ $(NGSC): tools/ngsc.c common/ng_shader_file.h
 	$(NGSC_CC) -O1 -g $(WARN) -I$(PSBC_DIR)/libpsbc -o $@ tools/ngsc.c $(PSBC_DIR)/libpsbc.a -lstdc++ -lm -pthread
 
 SHADER_SRC := $(wildcard shaders/*/* shaders/common/*) tools/build_shaders.sh
+.PHONY: check-spirv
+check-spirv: gen
+	NGSC= tools/build_shaders.sh $(BUILD)
+
 shaders: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/shaders/.ok)
-$(foreach f,$(FLAVOURS),$(BUILD)/$(f)/shaders/.ok) &: $(SHADER_SRC) $(NGSC) $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/gen/ng_switches.glsl)
+$(foreach f,$(FLAVOURS),$(BUILD)/$(f)/shaders/.ok): $(BUILD)/shaders.ok
+	@mkdir -p $(@D) && touch $@
+$(BUILD)/shaders.ok: $(SHADER_SRC) $(NGSC) $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/gen/ng_switches.glsl)
 	NGSC=$(NGSC) tools/build_shaders.sh $(BUILD)
-	@touch $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/shaders/.ok)
+	@touch $@
 
 # FSR3's UI motion (shaders/fsr3/uimotion.comp, both halves) and its resolve (shaders/fsr3/fi_resolve.comp) on the PC,
 # by tools/glsl2cpp.py as above: the tiles of a scene with a still HUD and moving prompts, and the added frames the
 # resolve draws from them
 $(BUILD)/host/fsr3_uimo_test.ok: tests/host/fsr3_uimo_test.cpp tests/host/glsl.hpp tools/glsl2cpp.py shaders/fsr3/uimotion.comp \
                                  shaders/fsr3/fi_resolve.comp shaders/fsr3/fsr3_block.glsl shaders/fsr3/fsr3_mvc.glsl \
-                                 shaders/common/ng_ui.glsl core/ui.c core/fsr3.c
+                                 shaders/common/ng_ui.glsl shaders/common/ng_hud.glsl core/ui.c core/fsr3.c
 	@mkdir -p $(BUILD)/host/fsr3
 	@set -e; for n in 0 1; do \
 	    $(PY) tools/glsl2cpp.py shaders/fsr3/uimotion.comp pass_uimo$$n $(BUILD)/host/fsr3/uimo$$n.cpp -DHALF=$$n; \
-	    $(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/uimo$$n.o $(BUILD)/host/fsr3/uimo$$n.cpp; \
+	    $(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/uimo$$n.o $(BUILD)/host/fsr3/uimo$$n.cpp; \
 	done
 	$(PY) tools/glsl2cpp.py shaders/fsr3/fi_resolve.comp pass_resolve $(BUILD)/host/fsr3/resolve.cpp -DHW_HDR=1
-	$(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/resolve.o $(BUILD)/host/fsr3/resolve.cpp
-	$(HOSTCXX) -std=gnu++20 -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/fsr3_uimo_test.cpp \
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/resolve.o $(BUILD)/host/fsr3/resolve.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/fsr3_uimo_test.cpp \
 	    $(BUILD)/host/fsr3/uimo0.o $(BUILD)/host/fsr3/uimo1.o $(BUILD)/host/fsr3/resolve.o
 	$(@:.ok=) shaders/fsr3/uimotion.comp shaders/fsr3/fi_resolve.comp shaders/common/ng_ui.glsl core/ui.c core/fsr3.c
 	@touch $@
@@ -454,9 +521,9 @@ $(BUILD)/host/fsr3_shadow_test.ok: tests/host/fsr3_shadow_test.cpp tests/host/gl
 	@mkdir -p $(BUILD)/host/fsr3
 	$(PY) tools/glsl2cpp.py shaders/fsr3/fi_resolve.comp pass_resolve $(BUILD)/host/fsr3/shadow_resolve.cpp -DHW_HDR=1
 	$(PY) tools/glsl2cpp.py shaders/fsr3/fi_resolve.comp pass_resolve_dbg $(BUILD)/host/fsr3/shadow_resolve_dbg.cpp -DHW_HDR=1 -DNG_DEBUG_BUILD=1
-	$(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/shadow_resolve.o $(BUILD)/host/fsr3/shadow_resolve.cpp
-	$(HOSTCXX) -std=gnu++20 -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/shadow_resolve_dbg.o $(BUILD)/host/fsr3/shadow_resolve_dbg.cpp
-	$(HOSTCXX) -std=gnu++20 -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/fsr3_shadow_test.cpp \
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/shadow_resolve.o $(BUILD)/host/fsr3/shadow_resolve.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -w -Itests/host -c -o $(BUILD)/host/fsr3/shadow_resolve_dbg.o $(BUILD)/host/fsr3/shadow_resolve_dbg.cpp
+	$(HOSTCXX) $(HOSTCXXFLAGS) -O2 -g $(WARN) -Itests/host -o $(@:.ok=) tests/host/fsr3_shadow_test.cpp \
 	    $(BUILD)/host/fsr3/shadow_resolve.o $(BUILD)/host/fsr3/shadow_resolve_dbg.o
 	$(@:.ok=) shaders/fsr3/fi_resolve.comp core/fsr3.c
 	@touch $@
@@ -477,6 +544,20 @@ PADSTUB_MAX := 0x80
 CORE_C     := core/entry.c core/util.c core/probe.c core/show.c core/tests.c core/counter.c core/capture.c \
               core/motion.c core/post.c core/ui.c gpu/ng_gpu_words.c common/ng_switch.c core/scene.c core/hdr.c core/fsr3.c \
               core/text.c core/textgrid.c core/textinfo.c core/hitch.c core/antilag.c core/fx.c core/pace.c core/pbz.c
+.PHONY: check-core check-stubs
+check-stubs: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/core/stub.bin $(BUILD)/$(f)/core/regstub.bin $(BUILD)/$(f)/core/applystub.bin \
+             $(BUILD)/$(f)/core/pbzapplystub.bin $(BUILD)/$(f)/core/pbzcap_depth.bin $(BUILD)/$(f)/core/pbzcap_motion.bin \
+             $(BUILD)/$(f)/core/sizestub.bin $(BUILD)/$(f)/core/padstub.bin)
+check-core: check-stubs
+	@set -e; for flavour in $(FLAVOURS); do \
+	    out="$(BUILD)/$$flavour/core-check"; mkdir -p "$$out"; \
+	    defs=; if [ "$$flavour" = debug ]; then defs=-DNG_DEBUG_BUILD; fi; \
+	    for f in $(CORE_C); do \
+	        $(BLOB_CC) $(BLOB_FLAGS) $$defs -fPIE -fvisibility=hidden -c "$$f" -o "$$out/$$(basename "$$f" .c).o"; \
+	    done; \
+	    echo "ok core objects ($$flavour)"; \
+	done
+
 # FSR3's shaders in the core (core/blobs_fsr3.S): -DNG_FSR3_<NAME>=<its .ngs> for one flavour. In the order of
 # core/fsr3.c's S_*: tools/check_blob.py room places their code as shaders_fit does
 FSR3_BLOBS := luma down search scale of_clear of_scatter of_resolve prep skeys swrite down4 resolve clear up hud0 hud1 \
@@ -490,7 +571,7 @@ core: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/core/stub.bin $(BUILD)/$(f)/core/reg
 define CORE
 $(BUILD)/$(1)/core/stub.bin: core/stub.c core/stub.ld $(wildcard common/*.h) switches/switches.def tools/check_blob.py
 	@mkdir -p $$(@D)
-	$(BLOB_CC) $(BLOB_FLAGS) $(DEF_$(1)) -fPIC -mno-red-zone -mgeneral-regs-only -c core/stub.c -o $$(@D)/stub.o
+	$(BLOB_CC) $(BLOB_FLAGS) $(DEF_$(1)) -fPIC -mno-red-zone -mgeneral-regs-only -Os -c core/stub.c -o $$(@D)/stub.o
 	ld.lld -T core/stub.ld -e ng_stub_flip -o $$(@D)/stub.elf $$(@D)/stub.o
 	llvm-objcopy -O binary $$(@D)/stub.elf $$@
 	$(PY) tools/check_blob.py stub $$(@D)/stub.elf $$@ $(STUB_MAX)
@@ -611,14 +692,14 @@ endef
 $(foreach f,$(FLAVOURS),$(eval $(call CORE,$(f))))
 
 # the stub and the core run on the PC against a stand-in game and GPU (needs the shader tools, so not in `test`)
-test-inject: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/inject_test.ok $(BUILD)/$(f)/host/launch_test.ok $(BUILD)/$(f)/host/apply_test.ok \
-             $(BUILD)/$(f)/host/pad_test.ok $(BUILD)/$(f)/host/live_test.ok)
+test-inject: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/host/launch_test.ok $(BUILD)/$(f)/host/apply_test.ok \
+             $(BUILD)/$(f)/host/pad_test.ok)
 
 # --- the loader (payload ELF) ---
 loader: $(foreach f,$(FLAVOURS),$(BUILD)/$(f)/ps5-fg-ng.elf)
 
 define LOADER
-$(BUILD)/$(1)/ps5-fg-ng.elf: $(LOADER_C) $(wildcard loader/*.h common/*.h) switches/switches.def \
+$(BUILD)/$(1)/ps5-fg-ng.elf: $(LOADER_C) $(wildcard loader/*.h common/*.h) switches/switches.def switches/pbz.def \
                              $(BUILD)/$(1)/core/stub.bin $(BUILD)/$(1)/core/regstub.bin $(BUILD)/$(1)/core/applystub.bin \
                              $(BUILD)/$(1)/core/pbzapplystub.bin $(BUILD)/$(1)/core/pbzcap_depth.bin $(BUILD)/$(1)/core/pbzcap_motion.bin \
                              $(BUILD)/$(1)/core/sizestub.bin $(BUILD)/$(1)/core/padstub.bin $(BUILD)/$(1)/core/core.img tools/bin2c.py \

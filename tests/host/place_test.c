@@ -13,7 +13,7 @@ static int fails;
         } \
     } while (0)
 
-extern const struct ng_game ng_game_gta6;
+extern const struct ng_game ng_game_pbz;
 
 /* a stand-in game's code padding for the held place (loader/place.h): 0x10000..0x11000, every write counted */
 static uint8_t game_pad[0x1000];
@@ -127,9 +127,10 @@ int main(void)
     EXPECT(ng_place(&g, pad, 0xac0) == 0x1540);            /* to the end of the padding: no margin needed there */
 
     /* the real profile, empty padding: the stub lands before every known piece */
-    static uint8_t real[0x8f6c000 - 0x8f69300];
-    const uint32_t at = ng_place(&ng_game_gta6, real, 944);
-    EXPECT(at == 0x8f69300 && at + 944 + NG_PLACE_MARGIN <= 0x8f6a000);
+    static uint8_t real[0x2000];
+    EXPECT(ng_game_pbz.pad_hi - ng_game_pbz.pad_lo <= sizeof real);
+    const uint32_t at = ng_place(&ng_game_pbz, real, 944);
+    EXPECT(at >= ng_game_pbz.pad_lo && at + 944 + NG_PLACE_MARGIN <= ng_game_pbz.pad_hi);
 
     held_place();
 

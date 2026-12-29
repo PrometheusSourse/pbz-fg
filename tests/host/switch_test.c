@@ -90,7 +90,7 @@ int main(void)
     EXPECT(ng_cfg_shader_block(&cfg, block, 0) == -1);
 
     /* hdr: 0 auto, 1 always 10-bit, 2 always 8-bit; a CPU-side switch, so the shader block above is as before */
-    EXPECT(cfg.hdr == 0 && ng_cfg_set(&cfg, "hdr", 3, "2", 1) == 0 && cfg.hdr == 2 && ng_cfg_set(&cfg, "hdr", 3, "3", 1) == -3);
+    EXPECT(cfg.hdr == 1 && cfg.pace_grid == 2 && ng_cfg_set(&cfg, "hdr", 3, "2", 1) == 0 && cfg.hdr == 2 && ng_cfg_set(&cfg, "hdr", 3, "3", 1) == -3);
 
     /* the start's logo and banners (intro) and the pause menu's logo (pause_image 2: FGNG's mark in place of the VI,
      * pause_image_style 0, the pink outline) are always on in a release build (the owner's decision): DEBUG switches

@@ -205,7 +205,7 @@ int main(int argc, char **argv)
          * (core/ui.c plans it so); it writes no cue then, so the resolve's hold stays on as without the check */
         const char *rules = must_call(hud, argv[4], "if ((ui.flags & UI_HUD) != 0u) {\n        uint moved;");
         EXPECT(one && rules && cue && one < rules && rules < cue);
-        must_call(read_text(argv[1]), argv[1], "if ((flags & UI_HUD) || have)\n            out[n++] = (struct ui_pass){ UI_HUD0, 1, 1 };");
+        must_call(read_text(argv[1]), argv[1], "out[n++] = (struct ui_pass){ UI_HUD0, 1, 1 };");
         must_call(exa, argv[5], "hud_answer(ui.flags, ui.frame, uist.w[ST_HUD])");
         must_call(exa, argv[5], "hud_element_up(hud_fresh(ui.frame, uist.w[ST_HUD]), e, uist.w[ST_VOTES + e], uist.w[ST_HOLD])");
 
@@ -235,7 +235,7 @@ int main(int argc, char **argv)
             h0 = h0 ? strstr(h0 + 1, "#if HALF == 0") : NULL; /* the second: main()'s half 0 */
             EXPECT(reads == 1 && h0 && h1 && va && va < h0 && !strstr(hud, "uibuf.w[ui.maskB") );
         }
-        must_call(read_text(argv[1]), argv[1], "        flags |= UI_MASK_B;\n        if (mask_of[slot_a] == now - 1) {");
+        must_call(read_text(argv[1]), argv[1], "flags |= UI_MASK_B;");
         must_call(exa, argv[5], "bool ui_map_large() { return hud_large(ui.frame, uist.w[ST_HUD]); }");
         const char *ml = must_call(res, argv[2], "const bool mapLarge = ui_map_large();");
         EXPECT(ml && nh && ml < nh);
@@ -297,7 +297,7 @@ int main(int argc, char **argv)
          * the answer word by ng_hud.glsl's bits, MOTION and FSR3 each tell it their check's */
         const char *sharp = read_text(argv[11]), *post = read_text(argv[12]);
         must_call(sharp, argv[11], "hud_post_map(q.x, q.y, post.large != 0u)");
-        must_call(sharp, argv[11], "layout(set = 0, binding = 3, std140) uniform NgPost {\n    uint large;\n} post;");
+        must_call(sharp, argv[11], "post.pbz != 0u ? centre.a < 0.5 : !hud_kept(p)");
         EXPECT(!strstr(sharp, "q.x < 720.0"));
         EXPECT(define_of(post, "HUD_LARGE") == (long)HUD_LARGE && define_of(post, "HUD_SHIFT") == (long)HUD_SHIFT &&
                define_of(post, "HUD_SEQ") == (long)HUD_SEQ);

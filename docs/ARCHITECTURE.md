@@ -1,5 +1,7 @@
 # Architecture of FrameGen NextGeneration (PS5 FGNG)
 
+> **PBZ-FG distribution note (`0.4.2-pbz-dev`):** This document preserves the upstream FGNG architectural reference (including GTA VI patch, gametab, and render-context notes). In this PBZ-only tree (`PPSA34579`, `01.304.642`), the GTA VI profile, pause-menu tab (`gametab`), and game patch tables are omitted, and PBZ captures TSR depth/motion through the direct epoch protocol (`core/pbzapplystub.c`, `core/pbzcap.c`, `core/pbz.c`) with barriered in-emit snapshot/prep dispatch in `core/motion.c` / `core/fsr3.c` and 4K backbuffer-alpha UI masks. See [README.md](../README.md) and [SOURCE.md](../SOURCE.md) for current PBZ behavior and limitations.
+
 ## Parts and who owns what
 
 ```

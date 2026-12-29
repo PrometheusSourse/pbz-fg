@@ -1,5 +1,7 @@
 # FGNG reference
 
+> **PBZ-FG distribution note (`0.4.2-pbz-dev`):** This file is the inherited upstream FGNG reference (originally written for the GTA VI profile and its console test history). For Phantom Blade Zero (`PPSA34579`, `01.304.642`) specifics — supported modes, 18 PBZ settings (`switches/pbz.def`), Russian Web UI, RHI pin diagnostics, 8×8 cut heuristic caveats, rollback steps, and the PS5 verification checklist — see [README.md](../README.md) and [SOURCE.md](../SOURCE.md).
+
 Everything FGNG does, in detail: what is tested, the known issues, every feature, the loader, the settings in the game's menu, the files on the console, the parts of the source and how to build it. The short page is the [README](../README.md).
 
 ## How FGNG works

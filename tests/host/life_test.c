@@ -183,7 +183,7 @@ static void test_one_loader(void)
     char t[128];
     /* alone: the lock is "<pid> <start>" */
     fresh();
-    EXPECT(ng_life_take() == 1 && text_of(at(NG_LIFE_LOCK), t, sizeof t) > 0 && !strcmp(t, "100 5000\n"));
+    EXPECT(ng_life_take(0) == 1 && text_of(at(NG_LIFE_LOCK), t, sizeof t) > 0 && !strcmp(t, "100 5000\n"));
     /* the rights first, as ps5-mvfg (raise_rights before find_game, kill_named, the locks): without them the game may
      * not be seen, and an older loader in a running game would be ended (int3-verify) */
     EXPECT(rights_calls == 1 && blind == 0);
@@ -195,7 +195,7 @@ static void test_one_loader(void)
     fresh();
     procs[nprocs++] = (struct proc){ 77, 4000, NG_PROC_NAME, 1, 2 };
     put(at(NG_LIFE_LOCK), "77 4000\n");
-    EXPECT(ng_life_take() == 1 && ended == 0 && naps >= 2);
+    EXPECT(ng_life_take(0) == 1 && ended == 0 && naps >= 2);
     EXPECT(text_of(at(NG_LIFE_LOCK), t, sizeof t) > 0 && !strcmp(t, "100 5000\n"));
     {
         char st[1024];
@@ -206,14 +206,14 @@ static void test_one_loader(void)
     fresh();
     procs[nprocs++] = (struct proc){ 77, 4000, NG_PROC_NAME, 1, 0 };
     put(at(NG_LIFE_LOCK), "77 4000\n");
-    EXPECT(ng_life_take() == 1 && ended == 1 && !proc(77));
+    EXPECT(ng_life_take(0) == 1 && ended == 1 && !proc(77));
 
     /* with a game running the older one stays and this one refuses: the lock unchanged, one notification */
     fresh();
     procs[nprocs++] = (struct proc){ 77, 4000, NG_PROC_NAME, 1, 0 };
     put(at(NG_LIFE_LOCK), "77 4000\n");
     game_pid = 900;
-    EXPECT(ng_life_take() == 0 && ended == 0 && proc(77));
+    EXPECT(ng_life_take(0) == 0 && ended == 0 && proc(77));
     EXPECT(text_of(at(NG_LIFE_LOCK), t, sizeof t) > 0 && !strcmp(t, "77 4000\n"));
     EXPECT(nsent == 1 && strstr(sent[0], "PS5 FGNG: FGNG already runs with this game (sent before, or by an autoload)"));
 
@@ -222,7 +222,7 @@ static void test_one_loader(void)
     procs[nprocs++] = (struct proc){ 77, 4000, NG_PROC_NAME, 1, 0 };
     put(at(NG_LIFE_LOCK), "77 4000\n");
     game_after_naps = 3;
-    EXPECT(ng_life_take() == 0 && ended == 0 && proc(77));
+    EXPECT(ng_life_take(0) == 0 && ended == 0 && proc(77));
     EXPECT(text_of(at(NG_LIFE_LOCK), t, sizeof t) > 0 && !strcmp(t, "77 4000\n"));
 
     /* a lock whose pid runs again after a restart (another start time) names nobody; a loader found only by its name
@@ -230,14 +230,14 @@ static void test_one_loader(void)
     fresh();
     procs[nprocs++] = (struct proc){ 77, 1234, "something", 1, 0 };
     put(at(NG_LIFE_LOCK), "77 4000\n");
-    EXPECT(ng_life_take() == 1 && ended == 0 && proc(77));
+    EXPECT(ng_life_take(0) == 1 && ended == 0 && proc(77));
     fresh();
     procs[nprocs++] = (struct proc){ 78, 4100, NG_PROC_NAME, 1, 0 };
-    EXPECT(ng_life_take() == 1 && ended == 1 && !proc(78));
+    EXPECT(ng_life_take(0) == 1 && ended == 1 && !proc(78));
 
     /* the older one's side: a newer loader wrote the lock, so it is replaced and leaves the lock alone */
     fresh();
-    EXPECT(ng_life_take() == 1);
+    EXPECT(ng_life_take(0) == 1);
     procs[nprocs++] = (struct proc){ 101, 6000, NG_PROC_NAME, 1, 0 }; /* sent later */
     put(at(NG_LIFE_LOCK), "101 6000\n");
     EXPECT(ng_life_replaced());
@@ -258,10 +258,12 @@ static void old_loader(void)
 static void test_old_loader(void)
 {
     char st[1024], t[64];
+    fresh();
+    EXPECT(ng_life_take(1) == 1 && naps == 0 && !exists(at(NG_LIFE_STOP)));
     /* none there: the stop file is made, waited on NG_LIFE_OLD_WAIT_MS, and taken away again; nothing is ended */
     fresh();
     put(at(NG_LIFE_STOP), ""); /* one from before this loader: not for it, and not taken as an older loader's answer */
-    EXPECT(ng_life_take() == 1 && !exists(at(NG_LIFE_STOP)) && ended == 0);
+    EXPECT(ng_life_take(0) == 1 && !exists(at(NG_LIFE_STOP)) && ended == 0);
     EXPECT(naps == NG_LIFE_OLD_WAIT_MS / 250);
     EXPECT(ng_life_status(st, sizeof st) > 0 && strstr(st, "loader=pid 100, the only one\n"));
     EXPECT(text_of(at(NG_LIFE_LOCK), t, sizeof t) > 0 && !strcmp(t, "100 5000\n"));
@@ -269,7 +271,7 @@ static void test_old_loader(void)
     /* one there: it takes the file after 2 s; this one waits NG_LIFE_OLD_END_MS for it to end, then goes on */
     fresh();
     nap_hook = old_loader, old_looks_after = 8, old_took = 0;
-    EXPECT(ng_life_take() == 1 && old_took == 1 && !exists(at(NG_LIFE_STOP)));
+    EXPECT(ng_life_take(0) == 1 && old_took == 1 && !exists(at(NG_LIFE_STOP)));
     EXPECT(naps == 8 + NG_LIFE_OLD_END_MS / 500);
     EXPECT(ng_life_status(st, sizeof st) > 0 && strstr(st, "replaced a loader built before int3"));
 
@@ -277,17 +279,17 @@ static void test_old_loader(void)
     fresh();
     game_pid = 900;
     nap_hook = old_loader, old_looks_after = NG_LIFE_OLD_WAIT_MS / 250 + 20, old_took = 0;
-    EXPECT(ng_life_take() == 1 && old_took == 1 && !exists(at(NG_LIFE_STOP)));
+    EXPECT(ng_life_take(0) == 1 && old_took == 1 && !exists(at(NG_LIFE_STOP)));
     fresh();
     game_pid = 900;
-    EXPECT(ng_life_take() == 1 && naps == NG_LIFE_OLD_GAME_WAIT_MS / 250 && !exists(at(NG_LIFE_STOP)));
+    EXPECT(ng_life_take(0) == 1 && naps == NG_LIFE_OLD_GAME_WAIT_MS / 250 && !exists(at(NG_LIFE_STOP)));
 
     /* a loader of int3 or later, found by its lock or name, is replaced as before: no stop file is made */
     fresh();
     procs[nprocs++] = (struct proc){ 77, 4000, NG_PROC_NAME, 1, 2 };
     put(at(NG_LIFE_LOCK), "77 4000\n");
     nap_hook = old_loader, old_looks_after = 1, old_took = 0;
-    EXPECT(ng_life_take() == 1 && old_took == 0 && !exists(at(NG_LIFE_STOP)) && naps < 12);
+    EXPECT(ng_life_take(0) == 1 && old_took == 0 && !exists(at(NG_LIFE_STOP)) && naps < 12);
     old_looks_after = 0;
 }
 
@@ -703,10 +705,8 @@ static void test_marks(void)
     memset(game_mem, 0, 8);
     game_mem[0x1203] = 1;
     EXPECT(ng_life_mark(&g, 1, base, game_rd) && strstr(ng_life_mark(&g, 1, base, game_rd), "VI-Patch"));
-    /* the real profile names both */
-    extern const struct ng_game ng_game_gta6;
-    EXPECT(ng_game_gta6.marks[0].mod && strstr(ng_game_gta6.marks[0].mod, "ps5-mvfg") && ng_game_gta6.marks[0].at == ng_game_gta6.other_fg_at);
-    EXPECT(ng_game_gta6.marks[2].mod && strstr(ng_game_gta6.marks[2].mod, "VI-Patch"));
+    extern const struct ng_game ng_game_pbz;
+    EXPECT(ng_life_mark(&ng_game_pbz, 1, base, game_rd) == NULL);
 
     /* the game's spare data: all zero, a byte in use (where), or not read (not "in use"); across a page border whole */
     uint32_t first = 7;

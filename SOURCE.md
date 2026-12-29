@@ -1,33 +1,46 @@
-# Source
+# Source & Build Guide (`0.4.2-pbz-dev`)
 
-The clean PBZ v0.4 source is `ps5-fgng-v0.4-src.tar.gz` (build output, `.git` and the upstream
-FGNG host test suite excluded). This release was built from that tree with the PS5 payload SDK.
+This tree is the Phantom Blade Zero (`PPSA34579`, `01.304.642`) fork of FrameGen NextGeneration (FGNG), with the GTA VI game profile and patch/gametab tables removed and the host test suite restored for PBZ and shared components.
 
-Build environment used for the released ELF:
+## PBZ-specific components
 
+| Path | Role |
+|---|---|
+| `games/pbz/game.c`, `games/pbz/game.h`, `common/ng_game.h` | PBZ profile (`PPSA34579` `01.304.642`) and `.direct` TSR/CVar/branch offsets |
+| `common/ng_apply.h` | Shared apply block, `ng_pbz_begin` / `ng_pbz_end` epoch protocol, and `pbz_pins_*` diagnostics union |
+| `core/pbzapplystub.c`, `core/pbzcap.c` | Freestanding x86-64 TSR entry stub (`ViewRect` + temporary MotionBlur parameter lock) and `CreateTexture` capture stubs (`+2` velocity height pool guard) |
+| `core/pbz.c` | Flip-thread T# extraction, validation (`+2` invariant, DRS `ViewRect`), GPU slot/prev-slot lifetime tracking, and 32-entry RHI refcount pin table (with last-ref retention) |
+| `core/motion.c`, `core/fsr3.c`, `core/show.c`, `core/ui.c`, `core/post.c` | In-emit barriered PBZ `SH_SNAP` / `S_PREP` submission, direct-slot MOTION scatter (no separate `dil` or GTA Guard buffers), 4K backbuffer-alpha UI masks, `UI_PBZ_CUT` dispatch |
+| `shaders/common/pbz_motion.glsl`, `shaders/motion/*`, `shaders/fsr3/*`, `shaders/post/sharpen.comp` | Shared polar vector decode/validation, DRS resampling, PBZ alpha UI fallbacks in both resolves, 8×8 luminance cut heuristic, alpha-aware HDR RCAS |
+| `switches/pbz.def`, `tools/gen_webui.py`, `web/index.html`, `loader/preset.c` | 18-setting PBZ first-run template and PBZ Web UI |
+| `loader/inject.c`, `loader/life.c`, `loader/main.c` | Direct hook + CVar rollback, removal of shared `libSceVideoOut.sprx` patching and unsafe `raw_running` writes, `pbz_pins=` status reporting |
+| `tests/host/pbz_*.c`, `tests/host/pbz_*.cpp` | Synthetic PBZ host regressions covering epoch/pin/slot safety, UI/mask state machine, polar decode, DRS/`+2`, and CPU-translated `snap`/`scatter`/`uimotion`/`uihud`/`fi_mv_prep`/`resolve`/`fi_resolve` shaders |
+
+## Host checks (PC / macOS / Linux, no PS5 SDK needed)
+
+Requires a C/C++ compiler (`cc`, `c++`), `python3`, LLVM/LLD (`clang`, `ld.lld`, `llvm-objcopy`), `glslangValidator`, `spirv-opt`, and `spirv-val` (optional: Python `opencv-python` for `qr_decode.py`):
+
+```sh
+make gen               # regenerate docs/SWITCHES.md and ng_switches.glsl
+make test              # shared + PBZ host tests (release and debug)
+make test-pbz          # PBZ pipeline, UI, and translated shader tests
+make check-core        # freestanding x86-64 core + all 8 stubs (size + placeholder checks)
+make check-spirv       # compile and validate all 110 shader passes to SPIR-V
 ```
-PS5_PAYLOAD_SDK=<path to the PS5 payload SDK>
-LLVM_CONFIG=<path to llvm-config>
-PSBC_DIR=<path to the PSBC build directory>
-export PATH=<path to the Python virtualenv>/bin:<path to LLVM>/bin:$PATH
-cd ps5-fgng
-make loader
+
+## Full PS5 payload build
+
+Requires `PSBC_DIR` (built `opengnm-psbc`, see [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md)) and `PS5_PAYLOAD_SDK` (`ps5-payload-dev/sdk`, including `prospero-clang`):
+
+```sh
+export PS5_PAYLOAD_SDK=<path to ps5-payload-sdk>
+export PSBC_DIR=<path to built opengnm-psbc>
+export PATH=<path to LLVM/bin>:$PATH
+make shaders core loader check-release
 ```
 
-The result is `build/release/ps5-fg-ng.elf`, released here as `pbz-fg-v0.4.elf`.
+Outputs:
+- `build/release/ps5-fg-ng.elf` — release payload (verified by `make check-release` to contain no debug strings or debug pause assets)
+- `build/debug/ps5-fg-ng.elf` — debug payload
 
-PBZ-specific code: `games/pbz/game.c`, `games/pbz/game.h`, the `direct` fields in `common/ng_game.h`,
-`core/pbzcap.c`, `core/pbzapplystub.c`, `core/pbz.c`, the PBZ snapshot insertion in `core/motion.c`
-(`motion_flip_snapshot`), the PBZ FSR3 prep insertion in `core/fsr3.c` (`fsr3_flip_snapshot`,
-depth-based size and PBZ render-size cap), and their calls in `core/show.c`, plus the PBZ loader/profile
-changes in `loader/inject.c`.
-
-This tree has the GTA VI game profile and its patch/gametab data removed, the apply/context
-diagnostics removed, the loader version at `0.4.1`, and `hdr` defaulting to `1`. MOTION is the default
-generator; FSR3 is the optional second generator. No LSFG or Lossless.dll backend is used. The
-inherited FGNG generic settings still include optional switches that have no GTA VI game profile to
-act on.
-
-The host test suite (`tests/`) is not included in the PBZ release source; the loader builds with
-`make loader` (and the source's default `make all` target is loader-only). The v0.4.0 source remains
-available for the MOTION-only final.
+Note: Host tests validate protocol logic, C/C++ memory/layout invariants, freestanding stub constraints, and CPU-translated shaders with synthetic inputs; they do not replace runtime validation on PS5 hardware.

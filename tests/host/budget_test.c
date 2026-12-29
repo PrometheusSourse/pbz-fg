@@ -12,7 +12,12 @@
 
 #include "../../loader/budget.h"
 
-extern const struct ng_game ng_game_gta6;
+extern const struct ng_game ng_game_pbz;
+static const struct ng_game fixture = {
+    .budget_at = {0x50}, .budget_lowered = 0x145c00000ull,
+    .budget_use = {.in_use = 0x10, .most = 0x20, .on = 0x30, .refused = 0x40,
+                   .proof = {{0x100, 3, {1,2,3}}, {0x200, 2, {4,5}}}}
+};
 
 static int fails;
 #define EXPECT(c) \
@@ -26,7 +31,7 @@ static int fails;
 #define BASE 0x0000000000400000ull
 #define MIB(n) ((uint64_t)(n) << 20)
 
-static const struct ng_game *g = &ng_game_gta6;
+static const struct ng_game *g = &fixture;
 static uint64_t in_use, most, budget;
 static uint8_t on, refused;
 static int fail_places; /* reads of the four places and the budget fail */
@@ -85,25 +90,9 @@ static int until_line(pid_t pid)
 
 int main(void)
 {
-    /* the profile: the four places and the proofs of the check's code that uses them */
-    const struct ng_budget_use *u = &g->budget_use;
-    EXPECT(u->in_use == 0x0e55d3a0 && u->most == 0x0e3bd3f8 && u->on == 0x0e55d398 && u->refused == 0x0e55d390);
-    unsigned proofs = 0;
-    while (proofs < sizeof u->proof / sizeof u->proof[0] && u->proof[proofs].bytes)
-        proofs++;
-    EXPECT(proofs == 6);
-    /* each proof is a 7-byte instruction whose last 4 address bytes (or the 4 before an immediate byte) name one of
-     * the places from the instruction's end: the same places the loader reads */
-    for (unsigned i = 0; i < proofs; i++) {
-        const struct ng_budget_proof *p = &u->proof[i];
-        const int imm = p->was[0] == 0x80 || p->was[0] == 0xc6; /* cmpb / movb with a byte after the address */
-        int32_t rel;
-        memcpy(&rel, p->was + (imm ? 2 : 3), 4);
-        const uint32_t names = p->at + p->bytes + (uint32_t)rel;
-        EXPECT(p->bytes == 7 && (names == u->in_use || names == u->most || names == u->on || names == u->refused));
-    }
-    /* the budget the check compares with is one of the places NG lowers at launch */
-    EXPECT(g->budget_at[0] && g->budget_lowered == 0x145c00000ull);
+    EXPECT(ng_budget_tick(&ng_game_pbz, 7, BASE, rd, line, sizeof line) == 0);
+    EXPECT(!place_reads && !proof_reads && !other_reads);
+    const unsigned proofs = 2;
 
     /* before any look: no status line */
     EXPECT(ng_budget_status(st, sizeof st) == 0);
@@ -220,7 +209,7 @@ int main(void)
         EXPECT(look(12) == 0);
     EXPECT(proof_reads == 1 && place_reads == 0);
     EXPECT(ng_budget_status(st, sizeof st) > 0 &&
-           !strcmp(st, "gpu_budget=not read: the game's code at 0x8480dd2 is not as NG knows it\n"));
+           !strcmp(st, "gpu_budget=not read: the game's code at 0x100 is not as NG knows it\n"));
     other_code = 0;
     EXPECT(look(12) == 0 && place_reads == 0); /* not looked at again in this game */
     /* a buffer too small for the line: none, never a cut one */

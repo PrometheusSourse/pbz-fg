@@ -47,7 +47,7 @@ struct NgFrame {
     NG_SWITCH_BLOCK_FIELDS
 };
 struct NgPost {
-    uint large;
+    uint large, pbz;
 };
 
 /* what the pass did to the pixels of one kind of place */
@@ -72,7 +72,7 @@ static int kind_of(int x, int y, int h)
 
 /* one run of the pass on a noisy w x h picture (alpha `alpha` everywhere): the picture written, the pixels changed by
  * kind */
-static std::vector<uint8_t> run(bool ten, int large, int w, int h, int alpha, Count n[KINDS])
+static std::vector<uint8_t> run(bool ten, int large, int w, int h, int alpha, Count n[KINDS], bool pbz = false)
 {
     std::vector<uint8_t> src((size_t)w * h * 4), dst((size_t)w * h * 4);
     uint32_t seed = 12345u;
@@ -83,7 +83,7 @@ static std::vector<uint8_t> run(bool ten, int large, int w, int h, int alpha, Co
     NgFrame frame = {};
     frame.render_size = frame.display_size = ivec2(w, h);
     frame.sw_sharpen = 40;
-    NgPost post = { (uint)large };
+    NgPost post = { (uint)large, (uint)pbz };
     Env env = {};
     env.NgFrame = &frame, env.NgFrame_size = sizeof frame;
     env.NgPost = &post, env.NgPost_size = sizeof post;
@@ -130,6 +130,12 @@ int main(void)
             for (int x = 0; x < w; x++)
                 other += kind_of(x, y, h) != IN_LARGE_ONLY && memcmp(&pd[4 * ((size_t)y * w + x)], &pl[4 * ((size_t)y * w + x)], 4) != 0;
         EXPECT(other == 0, "%d x %d, 10-bit: %d pixels outside the part only the Large box covers differ by the size", w, h, other);
+        if (w == 3840) {
+            run(true, 0, w, h, 0, e, true);
+            run(true, 0, w, h, 255, m, true);
+            for (int k = 0; k < KINDS; k++)
+                EXPECT(e[k].changed * 10 > e[k].px * 9 && !m[k].changed, "PBZ alpha in region %d", k);
+        }
         /* 8-bit: the game's mark alone decides, whatever the place and the block: unmarked pixels sharpened in the
          * minimap's box too, marked ones nowhere */
         run(false, 1, w, h, 0, e);

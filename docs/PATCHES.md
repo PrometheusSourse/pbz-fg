@@ -1,5 +1,7 @@
 # Game patches of FrameGen NextGeneration (PS5 FGNG)
 
+> **PBZ-FG distribution note (`0.4.2-pbz-dev`):** The built-in GTA VI / VI-Patch tables described below are absent from the PBZ distribution. On Phantom Blade Zero (`PPSA34579`, `01.304.642`), the loader applies only the PBZ direct TSR/VelocityFlatten hooks, motion-blur branch bypass, CVars, and frame-step unlock defined in `games/pbz/game.c` (`loader/inject.c`).
+
 NG writes the game's patches itself, at the game's start, while the game is stopped (`loader/patch.c`). Every patch
 is a list of lines; each line has the bytes the game ships and the patch's bytes. A patch goes in only when every
 line holds one or the other, and then all of it or none. `patches.txt` says for each one what happened and why,

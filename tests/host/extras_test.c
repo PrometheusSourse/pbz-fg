@@ -600,6 +600,10 @@ static void test_migrate(void)
            def.vi_no_lens_flare == 1);
     EXPECT(ng_settings_file_status(line, sizeof line) == 0); /* not looked at yet: no line */
 
+    EXPECT(ng_pbz_defaults_print(&def, out, 12) < 0);
+    EXPECT(ng_pbz_defaults_print(&def, out, sizeof out) > 0);
+    EXPECT(strstr(out, "\n#ui_masks=1\n") && strstr(out, "\n#pace_grid=2\n") && strstr(out, "\n#hdr=1\n"));
+    EXPECT(!strstr(out, "vi_gore") && !strstr(out, "mode_now") && !strstr(out, "weather"));
     /* a fresh install: no file, nothing written; the first-run file then has the version line and is left alone */
     unlink(path("settings.txt"));
     EXPECT(ng_settings_migrate(path("settings.txt")) == 0 && file_text("settings.txt", out, sizeof out) < 0);
@@ -651,10 +655,10 @@ static void test_migrate(void)
     EXPECT(ng_settings_load(path("settings.txt"), &cfg, NG_MODEL_PRO) == unknown);
     EXPECT(cfg.vi_no_vignette == 1 && cfg.vi_no_dark_edges == 1 && cfg.vi_no_motion_blur == 1 && cfg.vi_no_dof == 1 &&
            cfg.vi_no_lens_flare == 1 && cfg.fov == 140 &&
-           cfg.vi_no_bloom == 1 && cfg.mode == 0 && cfg.preset == 1 && cfg.pan_fix == def.pan_fix && cfg.ui_masks == 1 &&
+           cfg.vi_no_bloom == 1 && cfg.mode == 0 && cfg.preset == 1 && cfg.pan_fix == def.pan_fix && cfg.ui_masks == 1 && cfg.hdr == 1 &&
            cfg.report == 1);
     EXPECT(ng_settings_file_status(line, sizeof line) > 0 && strstr(line, "settings_file=version 5 since this loader's start") &&
-           strstr(line, " line") && strstr(line, "new since beta1: vi_no_lens_flare=1 vi_no_vignette=1 vi_no_dof=1 vi_no_motion_blur=1 report=1;") &&
+           strstr(line, " line") && strstr(line, "new since beta1: vi_no_lens_flare=1 vi_no_vignette=1 vi_no_dof=1 vi_no_motion_blur=1 report=1 hdr=1;") &&
            strstr(line, "stay as written; 0 lines of generator=2 written as generator=0") &&
            !strstr(line, "vi_no_dark_edges") && line[strlen(line) - 1] == '\n');
     {

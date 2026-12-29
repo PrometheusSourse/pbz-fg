@@ -1,0 +1,25 @@
+name: Host Tests & Shader Validation
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and shader tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang lld llvm glslang-tools spirv-tools \
+            python3 python3-opencv
+
+      - name: Check whitespace and diff hygiene
+        run: git diff --check
+
+      - name: Run host tests, PBZ regressions, freestanding core/stub checks, and SPIR-V validation
+        run: |
+          make -j"$(nproc)" gen test test-pbz check-core check-spirv
