@@ -83,6 +83,8 @@ _Static_assert(OFF_POST + 0x100 + FRAME_RING * POST_RING_STEP <= OFF_UI, "POST's
 _Static_assert(OFF_UI_END <= OFF_HDR_TABLE && OFF_UI_END <= OFF_FSR3_CODE, "the UI region runs into HDR's or FSR3's places");
 _Static_assert(OFF_UI_END <= GPU_BYTES_WANT, "the UI region is outside NG's GPU block");
 
+#define UI_PBZ 8192u       /* binary backbuffer alpha, no positional HUD rules */
+#define UI_PBZ_CUT 16384u  /* test this pair for a coarse scene change */
 #define UI_MASKS  1u /* ng_ui.glsl */
 #define UI_EXACT  2u
 #define UI_MOTION 4u
@@ -176,6 +178,11 @@ static int real, ten;                /* ten: 10-bit display buffers (core/hdr.c)
 static int ten_before;               /* ten at the frame before: a change turns the masks off */
 static int called;                   /* the game called its upscaler since the last flip: only then the mask pass */
 static uint64_t older_at, newer_at, snap_at, snap_len;
+
+static int pbz_alpha_available(void)
+{
+    return pbz_direct_mode() && shown_w == NG_UI_WIDTH && shown_h == NG_UI_HEIGHT;
+}
 
 static struct ng_ui *block_ui(void)
 {
@@ -395,6 +402,10 @@ static void drop(struct ng_ui *u)
  * layer was in use (struct ng_ui drops) */
 static void forget(struct ng_ui *u, uint32_t why)
 {
+    if (pbz_direct_mode()) {
+        drop(u);
+        return;
+    }
     if (u->magic != NG_UI_MAGIC)
         return;
     if (have && ng_ui_drop_count(u->drops, why) < 255u)
@@ -534,9 +545,9 @@ void ui_frame(int is_real, int remade, int is_called, uint32_t added, uint32_t s
     last_frame = now;
     idle_run = called ? 0 : idle_run < IDLE_DROP ? idle_run + 1 : idle_run;
     const int idle = idle_run >= IDLE_DROP;
-    const int pbz_alpha = pbz_direct_mode() && shown_w == NG_UI_WIDTH && shown_h == NG_UI_HEIGHT;
-    const int wanted = fit && (pbz_alpha || u->magic == NG_UI_MAGIC) && NG_SW(&cfg, ui_masks);
-    if (pbz_alpha) {
+    const int pbz_alpha = pbz_alpha_available();
+    const int wanted = fit && (pbz_direct_mode() ? pbz_alpha : u->magic == NG_UI_MAGIC) && NG_SW(&cfg, ui_masks);
+    if (pbz_direct_mode()) {
         if ((have && (remade || !wanted || idle)) || gap)
             drop(u);
         if (wanted && !idle && !have && ui_take())
@@ -612,13 +623,14 @@ void ui_frame(int is_real, int remade, int is_called, uint32_t added, uint32_t s
         slot_b = now % 3, slot_a = (now - 1) % 3;
         mask_of[slot_b] = now;
         check_slot = now % 4;
-        check_of[check_slot] = now;
+        if (!pbz_alpha)
+            check_of[check_slot] = now;
         u->mask_frames++;
         /* B's masks alone: the mask pass of this frame writes them (ui_passes plans it under these very conditions,
          * first in the frame, behind a barrier), whatever A's slot holds and the self-check says. The HUD check's
          * half 0 reads the minimap's size from them with 10-bit buffers */
         flags |= UI_MASK_B;
-        if (mask_of[slot_a] == now - 1) {
+        if (now > 1 && mask_of[slot_a] == now - 1) {
             flags |= UI_MASKS;
             if (u->on)
                 flags |= UI_EXACT;
@@ -644,7 +656,13 @@ void ui_frame(int is_real, int remade, int is_called, uint32_t added, uint32_t s
      * shaders shares): 4, on by default, ps5-mvfg's element boxes, only where his run them and NG's mark rules cannot
      * (10-bit buffers), and only while the exact masks do not hold the UI; 2 the check's "minimap up" held; 8
      * ps5-mvfg's nearhudskip, the undo of his TEST 5Y */
-    flags |= motion_hud_flags(NG_SW(&cfg, hud_fix), ten, flags);
+    if (pbz_direct_mode()) {
+        flags &= ~(UI_HUD | UI_ALWAYS | UI_MARKS_ONLY);
+        flags |= UI_PBZ;
+        if ((flags & UI_MASKS) && !real && NG_SW(&cfg, scenes) == 0)
+            flags |= UI_PBZ_CUT;
+    } else
+        flags |= motion_hud_flags(NG_SW(&cfg, hud_fix), ten, flags);
     /* status (hud_frames=): which HUD rules the added frames of this game frame ran by. MOTION's only: FSR3 (which
      * passes no snapshot) has HUD rules of its own */
     if (!real && snap_at) {
@@ -730,7 +748,7 @@ uint32_t ui_passes(uint32_t stage, uint32_t place, uint32_t j, struct ui_pass ou
      * upscaler, and the setting asked again here so that ui_masks 0 plans it in no case */
     if (stage == UI_FIRST && have && called && buf && NG_SW(&cfg, ui_masks)) {
         out[n++] = (struct ui_pass){ UI_MASK, MW, NG_UI_HEIGHT };
-        if (!pbz_direct_mode())
+        if (!pbz_direct_mode() || (flags & UI_PBZ_CUT))
             out[n++] = (struct ui_pass){ UI_CHECK, 8, 8 };
     }
     if (stage == UI_BEFORE_RESOLVE && !real) {
@@ -775,7 +793,7 @@ void ui_bind(uint8_t *table, const struct ngs_header *s, uint32_t first, uint32_
  * (the resolve's, the HUD check's half 0's) get FSR3's own zeros, never read */
 int ui_fsr3_start(void)
 {
-    if (!NG_SW(&cfg, ui_masks) || block_ui()->magic != NG_UI_MAGIC)
+    if (!NG_SW(&cfg, ui_masks) || (pbz_direct_mode() ? !pbz_alpha_available() : block_ui()->magic != NG_UI_MAGIC))
         return 0;
     if (!set_up && !ui_start(0, 0))
         return 0;
@@ -803,7 +821,7 @@ int ui_masks_now(struct ui_masks *m)
     if (!(flags & UI_MASKS) || !buf)
         return 0;
     m->mask_b = slot_b * 2 * MN, m->mask_a = slot_a * 2 * MN;
-    m->flags = flags & (UI_MASKS | UI_EXACT | UI_TINT);
+    m->flags = flags & (UI_MASKS | UI_EXACT | UI_TINT | UI_PBZ | UI_PBZ_CUT);
     m->exact = (flags & UI_EXACT) != 0, m->tint = (flags & UI_TINT) != 0;
     m->motion = (flags & UI_MOTION) != 0;
     m->at = (uint64_t)(uintptr_t)buf, m->bytes = (uint64_t)BUF_WORDS * 4;

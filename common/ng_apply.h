@@ -26,7 +26,7 @@ struct ng_apply {
     volatile uint32_t seq;     /* A  odd while the fields below are being written */
     volatile uint32_t cut;     /* A  the game's "the camera jumped" byte for this frame */
     volatile uint32_t fov;     /* A  the field of view, the bits of a float */
-    volatile uint32_t pad;
+    uint32_t pbz_direct;       /* L  set before the first PBZ frame */
     volatile uint64_t object[NG_APPLY_IMAGES];   /* A  the game's image objects, 0 = none given */
     volatile uint64_t words_at[NG_APPLY_IMAGES]; /* A  where the game keeps each image's 8 descriptor words */
     volatile uint32_t words[NG_APPLY_IMAGES][8]; /* A  those words: address, format, size, layout */
@@ -41,7 +41,13 @@ struct ng_apply {
     volatile uint32_t fov_read; /* A  1 = the two below are this call's (the upscaler called is the one at fov_object) */
     volatile uint32_t fov_was;  /* A  the upscaler's last field of view before this call, the bits of a float */
     volatile uint32_t fov_limit; /* A  the upscaler's limit for a jump of it, the bits of a float */
-    uint64_t fov_object;        /* L  the upscaler object that keeps those two, 0 = none (no field of view test) */
+    union {
+        uint64_t fov_object;    /* L  generic upscaler only */
+        struct {
+            uint32_t pbz_epoch; /* A  odd while TSR is producing the pair */
+            uint32_t pbz_view;  /* A  active width in high 16 bits, height in low 16 */
+        };
+    };
     uint32_t fov_last;          /* L  their place in it: the last field of view, the limit 4 bytes on */
     volatile uint32_t pbz_diag_dim; /* C  PBZ extract last seen (width << 16) | height on mismatch */
     /* the texture LOD bias below the output (ps5-mvfg's Texture detail AUTO, by Sword: m3b3/lod_bias.inc). The game's
@@ -49,21 +55,48 @@ struct ng_apply {
      * value of its own; when the bias changes it re-makes its samplers itself. With lod_want the blob writes 1 right
      * before the game's function, on the same thread, only for fov_object and only while the render is narrower than
      * the output; else it puts the game's own mode back (only if it wrote one). A game mode above 2 at the first
-     * write: nothing is written for the game's life (lod_refused) */
-    uint16_t lod_mode;          /* L  the mode's place in fov_object, 0 = none (nothing written) */
-    uint16_t lod_sizes;         /* L  the render width's place in it; the output width 8 bytes on */
-    volatile uint8_t lod_want;  /* L  1 = AUTO (the setting lod_bias) */
-    volatile uint8_t lod_active; /* A  1 = the blob's mode is in, the game's own is in lod_saved */
-    volatile uint16_t lod_writes; /* A */
-    volatile uint32_t lod_saved; /* A */
-    volatile uint32_t lod_refused; /* A  the game's mode + 1 when it was not 0 to 2, else 0 */
-    /* A game whose upscaler is called directly (ng_game.direct): the two CreateTexture capture stubs write the
-     * image's words[] and object[] directly while words_at is 0, then count the hit; the apply blob puts the words_at
-     * pointers and the seqlock back after the game's upscaler returns. 0 = depth, 1 = motion. */
+     * write: nothing is written for the game's life (lod_refused).
+     * PBZ never runs the generic LOD path and reuses these 16 bytes for RHI pin diagnostics (core/pbz.c). */
+    union {
+        struct {
+            uint16_t lod_mode;          /* L  the mode's place in fov_object, 0 = none (nothing written) */
+            uint16_t lod_sizes;         /* L  the render width's place in it; the output width 8 bytes on */
+            volatile uint8_t lod_want;  /* L  1 = AUTO (the setting lod_bias) */
+            volatile uint8_t lod_active; /* A  1 = the blob's mode is in, the game's own is in lod_saved */
+            volatile uint16_t lod_writes; /* A */
+            volatile uint32_t lod_saved; /* A */
+            volatile uint32_t lod_refused; /* A  the game's mode + 1 when it was not 0 to 2, else 0 */
+        };
+        struct {
+            volatile uint16_t pbz_pins_active;    /* C  currently held entries in core/pbz.c pins[32] */
+            volatile uint16_t pbz_pins_peak;      /* C  high-water mark of active pin entries */
+            volatile uint16_t pbz_pins_last_ref;  /* C  completed/unsubmitted entries held at refcount==1 */
+            volatile uint16_t pbz_pins_cas_retry; /* C  saturating refcount CAS retries */
+            volatile uint32_t pbz_pins_overflow;  /* C  pin acquisitions refused because pins[32] was full */
+            volatile uint32_t pbz_pins_last_held; /* C  times a pin entered refcount==1 retention */
+        };
+    };
+    /* PBZ uses the generic object's space for a single render-thread publication.
+     * Only the flip thread writes words, words_at, calls, cut and seq in this mode. */
     volatile uint32_t pbz_hits[2]; /* A  captured for this call */
 };
 
 _Static_assert(NG_APPLY_OFFSET + sizeof(struct ng_apply) <= 0x1000, "struct ng_apply must fit the spare data");
+
+/* A single TSR producer. The first increment orders the invalidation before
+ * any of the payload stores. The release increment publishes both images. */
+static inline __attribute__((always_inline)) void ng_pbz_begin(struct ng_apply *a)
+{
+    __atomic_fetch_add(&a->pbz_epoch, 1u, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&a->pbz_hits[0], 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&a->pbz_hits[1], 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&a->pbz_view, 0, __ATOMIC_RELAXED);
+}
+
+static inline __attribute__((always_inline)) void ng_pbz_end(struct ng_apply *a)
+{
+    __atomic_fetch_add(&a->pbz_epoch, 1u, __ATOMIC_RELEASE);
+}
 
 #ifndef NG_APPLY_MID_COPY
 #define NG_APPLY_MID_COPY(a) ((void)(a)) /* tests/host/apply_test.c: a call of the blob in the middle of the copy */
