@@ -90,6 +90,10 @@ void main()
         return;
     const float t = ng.t;
     // nothing to generate from (a camera cut, a menu): scene.glsl. NG's counter has no motion: mixed in place
+    if ((ui.flags & UI_PBZ_CUT) != 0u && uibuf.w[SAMP_OFF] != 0u) {
+        imageStore(dst, p, t < 0.5 ? texelFetch(older, p, 0) : texelFetch(newer, p, 0));
+        return;
+    }
     if (scene_frame(p, t))
         return;
     if ((ng.flags & FLAG_COUNTER) != 0u && all(greaterThanEqual(p, COUNTER_AT)) && all(lessThan(p, COUNTER_AT + COUNTER_SIZE))) {
@@ -131,9 +135,9 @@ void main()
     const bool mapLarge = ui_map_large();
     // where the game draws its HUD the two vehicle rules stay away: still HUD pixels came out wrong with them. With the
     // Large panel the corner is larger by what the panel is (NG's own: 230 wider, 128 higher)
-    const bool nearhudBox = float(p.y) < size.y * (300.0 / 2160.0) ||
+    const bool nearhudBox = (ng.flags & FLAG_PBZ_POLAR) == 0u && (float(p.y) < size.y * (300.0 / 2160.0) ||
                             (float(p.x) < (mapLarge ? size.x * (1080.0 / 3840.0) : size.x * (850.0 / 3840.0)) &&
-                             float(p.y) > (mapLarge ? size.y * (1472.0 / 2160.0) : size.y * (1600.0 / 2160.0)));
+                             float(p.y) > (mapLarge ? size.y * (1472.0 / 2160.0) : size.y * (1600.0 / 2160.0))));
     // ps5-mvfg's TEST 5Y: in fast-drive captures (his car at 150 to 223 km/h) both added frames showed a box beside the
     // minimap whose right edge was exactly at x = 850 of 4K: the exit band's off-screen rule, the motion check and the
     // band's seam work ran right of it and not inside it, so the band there kept its old seam. With the exact masks the

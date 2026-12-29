@@ -30,6 +30,9 @@ void main()
             opaque |= 1u << i;
     }
     uibuf.w[ui.maskB + g.y * MW + g.x] = bits;
+    // The second plane and self-check samples are unused with binary PBZ alpha.
+    if ((ui.flags & UI_PBZ) != 0u)
+        return;
     uibuf.w[ui.maskB + MN + g.y * MW + g.x] = opaque;
     // the self-check's grid points in this run of 32 (at most one: they are 60 px apart)
     if (g.y >= 16u && (g.y - 16u) % 33u == 0u && (g.y - 16u) / 33u < 64u) {

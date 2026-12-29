@@ -12,6 +12,8 @@
 #define NG_HUD_GLSL
 
 // the UI block's flags (common/ng_ui.glsl's block, core/ui.c)
+const uint UI_PBZ = 8192u;     // PBZ has backbuffer alpha and no fixed HUD coordinates
+const uint UI_PBZ_CUT = 16384u;
 const uint UI_MASKS = 1u;       // the masks of A and B are both there (the debug tint needs no more)
 const uint UI_EXACT = 2u;       // ... and the self-check agrees: the UI is held by them, the HUD rules are left out
 const uint UI_MOTION = 4u;      // UI motion's tiles and lists are this frame's

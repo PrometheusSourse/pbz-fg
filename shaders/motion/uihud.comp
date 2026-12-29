@@ -266,6 +266,22 @@ void main()
         base += nx * ny;
     }
 #else
+    // With PBZ the sample plane is unused. Reuse its first word for a
+    // conservative, same-pair brightness heuristic consumed by both resolves.
+    if ((ui.flags & UI_PBZ_CUT) != 0u) {
+        if (gl_WorkGroupID.x == 0u && gl_WorkGroupID.y == 0u && gl_LocalInvocationIndex == 0u) {
+            uint changed = 0u;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++) {
+                    ivec2 q = clamp((ivec2(x, y) * 2 + 1) * ui.display_size / 16, ivec2(0), ui.display_size - 1);
+                    vec4 a = texelFetch(older, q, 0), b = texelFetch(newer, q, 0);
+                    if (a.a < 0.5 && b.a < 0.5 && abs(dot(a.rgb - b.rgb, vec3(0.2126, 0.7152, 0.0722))) > 0.25)
+                        changed++;
+                }
+            uibuf.w[SAMP_OFF] = changed >= 48u ? 1u : 0u;
+        }
+        return;
+    }
     // one group: 32 invocations take 128 grid points each
     const uint li = gl_LocalInvocationIndex;
     if (gl_WorkGroupID.x != 0u || gl_WorkGroupID.y != 0u || li >= 32u)

@@ -562,6 +562,11 @@ void main()
     ivec2 o = ivec2(gl_GlobalInvocationID.xy);
     if (o.x >= int(pc.w) || o.y >= int(pc.h))
         return;
+    // ui_check writes the PBZ scene decision before the resolve.
+    if ((pc.ui & 16384u) != 0u && masks.w[6u * UI_MN] != 0u) {
+        imageStore(outImg, o, pc.t < 0.5 ? texelFetch(frameA, o, 0) : texelFetch(frameB, o, 0));
+        return;
+    }
     int dbg = 13;
 
     uint tCur = tags.tag[12u + slot_of(pc.seq)];
@@ -615,6 +620,12 @@ void main()
     const uint HUD_SEQ = 0x07ffffffu;
     uint hudBits = tags.tag[3];
     /* the exact UI masks for A and B: then no HUD rule at all (hudOn off turns every box, panel and guess off) */
+    const bool pbz = (pc.ui & 8192u) != 0u;
+#if HW_HDR
+    const float pbzAlphaThr = 60.0;
+#else
+    const float pbzAlphaThr = 0.5;
+#endif
     const bool exact = (pc.flags & 4096u) != 0u && masks_for(pc.seq) && masks_for(pc.seq - 1u);
     bool hudOn = (pc.flags & 4u) != 0u && !exact;
     bool hudExtra = (pc.flags & 32u) != 0u;
@@ -662,7 +673,8 @@ void main()
         float du   = max3(abs(pxA0.rgb - pxB0.rgb));
         vec3 outRgb = near0;
         uint nearSeq = (t < 0.5) ? (pc.seq - 1u) : pc.seq;
-        bool onUi = (exact && uim(nearSeq, o)) ||
+        const float nearA = (t < 0.5) ? pxA0.a : pxB0.a;
+        bool onUi = (exact && uim(nearSeq, o)) || (pbz && !exact && nearA > pbzAlphaThr) ||
                     (hudOn && (on_compass(o, compass_up) ||
                                in_up_box(o, money_up, bars_up, popup_up, phone_up, notif_up, map_large)));
         if (!onUi)
@@ -694,8 +706,15 @@ void main()
                 }
                 float bThr = is_10bit() ? 9.0 : 14.0;
                 float sThr = is_10bit() ? 22.0 : 32.0;
-                vec3 cA = (vA && sameZ) ? sample_col(frameA, qAof, invFsz, hiPx).rgb : near0;
-                vec3 cB = (vB && sameZ) ? sample_col(frameB, qBof, invFsz, hiPx).rgb : near0;
+                vec4 cA4 = (vA && sameZ) ? sample_col(frameA, qAof, invFsz, hiPx) : vec4(near0, 0.0);
+                vec4 cB4 = (vB && sameZ) ? sample_col(frameB, qBof, invFsz, hiPx) : vec4(near0, 0.0);
+                if (pbz && !exact)
+                {
+                    if (vA && cA4.a > pbzAlphaThr) vA = false;
+                    if (vB && cB4.a > pbzAlphaThr) vB = false;
+                }
+                vec3 cA = (vA && sameZ) ? cA4.rgb : near0;
+                vec3 cB = (vB && sameZ) ? cB4.rgb : near0;
                 if (vA && vB && sameZ)
                 {
                     float dw = max3(abs(cA - cB));
@@ -1107,8 +1126,20 @@ void main()
         hudBoth = (sA && sB) || (sA && !visB) || (sB && !visA);
     }
 
-    vec3 cA = sample_col(frameA, qA, invFsz, hiPx).rgb;
-    vec3 cB = sample_col(frameB, qB, invFsz, hiPx).rgb;
+    vec4 sA4 = sample_col(frameA, qA, invFsz, hiPx);
+    vec4 sB4 = sample_col(frameB, qB, invFsz, hiPx);
+    /* PBZ backbuffer alpha UI fallback when 4K exact masks are off or warming up (matches motion/resolve.comp). */
+    if (pbz && !exact && m2 > 4.0)
+    {
+        bool pA = inA && sA4.a > pbzAlphaThr;
+        bool pB = inB && sB4.a > pbzAlphaThr;
+        if (pA) visA = false;
+        if (pB) visB = false;
+        if ((pA && pB) || (pA && !visB) || (pB && !visA))
+            hudBoth = true;
+    }
+    vec3 cA = sA4.rgb;
+    vec3 cB = sB4.rgb;
     float dw = max3(abs(cA - cB));
     vec3 u0 = mix(pxA0.rgb, pxB0.rgb, t);
     vec3 near0 = (t < 0.5) ? pxA0.rgb : pxB0.rgb;
@@ -1325,10 +1356,13 @@ void main()
                                                 in_stats(ivec2(qAof), stats_panel) || in_stats(ivec2(qBof), stats_panel)));
                         if (!ofHud && (pureSkyOF || contSurfOF))
                         {
-                            vec3 cAof = sample_col(frameA, qAof, invFsz, hiPx).rgb;
-                            vec3 cBof = sample_col(frameB, qBof, invFsz, hiPx).rgb;
+                            vec4 cAof4 = sample_col(frameA, qAof, invFsz, hiPx);
+                            vec4 cBof4 = sample_col(frameB, qBof, invFsz, hiPx);
+                            vec3 cAof = cAof4.rgb;
+                            vec3 cBof = cBof4.rgb;
                             float ofDiff = max3(abs(cAof - cBof));
-                            if (ofDiff < ofMaxDiff && ofDiff < dw * 0.30)
+                            if (!(pbz && !exact && (cAof4.a > pbzAlphaThr || cBof4.a > pbzAlphaThr)) &&
+                                ofDiff < ofMaxDiff && ofDiff < dw * 0.30)
                             {
                                 outRgb = mix(cAof, cBof, t);
                                 usedOF = true;
@@ -1616,6 +1650,8 @@ void main()
     }
     /* the exact UI masks: the UI itself is the nearer real frame's pixels (sharp, at the game's own rate) */
     if (exact && !gone && uim(t < 0.5 ? pc.seq - 1u : pc.seq, o))
+        outRgb = near0, dbg = 13;
+    if (pbz && !exact && ((t < 0.5) ? pxA0.a : pxB0.a) > pbzAlphaThr)
         outRgb = near0, dbg = 13;
     if (drawn)
         outRgb = drawnRgb, dbg = 13;

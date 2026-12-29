@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The game's motion image holds motion only while its upscaler reads it; later in the frame the game uses that
-// memory for other things. So this pass runs in the game's own command stream right after the upscaler (see
-// core/motion.c), not at the flip. A motion that is not a number becomes the game's own "no vector" mark
+// memory for other things. PBZ holds the two resources through the flip and the GPU completion marker. A motion that is not a number becomes the game's own "no vector" mark
 // (-10000, -10000: what it writes for the sky), so nothing later meets one.
 #extension GL_GOOGLE_include_directive : require
+#include "pbz_motion.glsl"
 #include "ng_motion.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -24,15 +24,12 @@ void main()
     float dscale = 1.0;
     if ((ng.flags & FLAG_PBZ_POLAR) != 0u)
     {
-        uint vw = ng.flags & 0x3fffu;
-        uint vh = (ng.flags >> 14u) & 0x3fffu;
-        ivec2 vsz = (vw >= 640u && vh >= 360u) ? ivec2(int(vw), int(vh)) : ng.render_size;
+        // The snapshot does not use the pyramid. Its fine_size carries the validated ViewRect.
+        ivec2 vsz = clamp(ng.fine_size, ivec2(1), min(textureSize(depth, 0), textureSize(motion, 0)));
         ivec2 sp = clamp(ivec2((vec2(p) + 0.5) / vec2(ng.render_size) * vec2(vsz)), ivec2(0), vsz - 1);
         m = texelFetch(motion, sp, 0).xy;
-        float ang = (m.y - 0.5) * 6.28318530718;
-        float plen = (m.x > 0.0 && m.x < 300.0) ? (m.x * 4.0) : 0.0;
-        /* GetVelocityFlattenParameters scales by GetSecondaryViewRectSize() (= display_size 3840x2160), not ViewRect */
-        m = vec2(-cos(ang), -sin(ang)) * plen * (vec2(ng.render_size) / vec2(ng.display_size));
+        // GetVelocityFlattenParameters uses the secondary (display) size.
+        m = pbz_motion(m) * (vec2(ng.render_size) / vec2(ng.display_size));
         q = sp;
         dscale = 0.5; /* PBZ NEAR=0.10m vs NG NEAR=0.05m */
     } else {
@@ -42,5 +39,9 @@ void main()
         m = vec2(-10000.0);
     uint i = ng.cur + uint(p.y * ng.render_size.x + p.x) * 2u;
     snap.data[i] = packHalf2x16(m);
-    snap.data[i + 1u] = floatBitsToUint(texelFetch(depth, q, 0).x * dscale);
+    float raw_z = texelFetch(depth, q, 0).x;
+    float z = raw_z * dscale;
+    if ((ng.flags & FLAG_PBZ_POLAR) != 0u)
+        z = raw_z >= 0.0 && raw_z <= 1.0 ? z : 0.0;
+    snap.data[i + 1u] = floatBitsToUint(z);
 }

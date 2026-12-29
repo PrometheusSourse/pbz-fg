@@ -256,8 +256,8 @@ void main()
         // this frame's or the one before's; with 10-bit frames by the UI layer's mask): the same margins around the
         // larger panel
         const bool mapLarge = ((pc.seq - (tags.tag[3] >> 5)) & 0x07ffffffu) <= 1u && (tags.tag[3] & 4u) != 0u;
-        const bool fixed_hud = (o.x + 32 > 1320 && o.x < 2520 && o.y < 170) ||
-                               (mapLarge ? o.x < 950 && o.y + 32 > 1592 : o.x < 720 && o.y + 32 > 1720);
+        const bool fixed_hud = (pc.ui & 8192u) == 0u && ((o.x + 32 > 1320 && o.x < 2520 && o.y < 170) ||
+                               (mapLarge ? o.x < 950 && o.y + 32 > 1592 : o.x < 720 && o.y + 32 > 1720));
         bool searched = false;
         // the search, only where zero motion does not explain B's mask exactly (there it could not change the outcome)
         if (!fits(best, best_d, pop, mis0) && tried && !fixed_hud && mis0 != 0u) {
