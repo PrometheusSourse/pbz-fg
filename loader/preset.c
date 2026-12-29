@@ -196,6 +196,23 @@ static int is_row(const char *name, unsigned len)
     return -1;
 }
 
+int ng_pbz_defaults_print(const struct ng_cfg *cfg, char *out, unsigned cap)
+{
+    int n = snprintf(out, cap, NG_SETTINGS_MARK_LINE "# Phantom Blade Zero. Remove # to override a default.\n");
+    if (n < 0 || (unsigned)n >= cap)
+        return -1;
+#define PBZ_ROW(group, name, help) \
+    do { \
+        int len = snprintf(out + n, cap - (unsigned)n, "#" #name "=%d\n", (int)cfg->name); \
+        if (len < 0 || (unsigned)len >= cap - (unsigned)n) \
+            return -1; \
+        n += len; \
+    } while (0);
+#include "../switches/pbz.def"
+#undef PBZ_ROW
+    return n;
+}
+
 int ng_preset_print(const struct ng_cfg *cfg, const char *text, unsigned len, char *out, unsigned cap)
 {
     static const char head[] = "# NG's settings (docs/SWITCHES.md). A line behind # is not set here: the preset or the "
@@ -382,8 +399,16 @@ static void stamp(const char *path, struct ng_once *o)
     struct stat st;
     if (stat(path, &st) != 0)
         o->sec = o->nsec = o->size = -1;
-    else
-        o->sec = (long long)st.st_mtim.tv_sec, o->nsec = (long long)st.st_mtim.tv_nsec, o->size = (long long)st.st_size;
+    else {
+#ifdef __APPLE__
+        const struct timespec modified = st.st_mtimespec;
+#else
+        const struct timespec modified = st.st_mtim;
+#endif
+        o->sec = modified.tv_sec;
+        o->nsec = modified.tv_nsec;
+        o->size = st.st_size;
+    }
 }
 
 int ng_settings_once(const char *path, const char *name, int value, struct ng_once *o)
@@ -494,7 +519,7 @@ static const struct {
     { "vi_gore", 0 }, { "vi_dismember", 0 }, { "vi_explosion_dismember", 0 }, { "vi_no_criminal_profile", 0 },
     { "game_menu", 1 }, { "preset", 1 }, { "report", 0 }, { "auto_launch", 1 }, { "render", 0 }, { "live_taa", 0 },
     { "live_render", 0 }, { "live_output", 0 }, { "lod_bias", 0 }, { "live_keep", 0 }, { "haze_fix", 0 },
-    { "anti_lag", 0 }, { "queue", 2 }, { "pair_drop", 0 }, { "hdr", 1 }, { "pan_fix", 10 }, { "fsr3_cost", 2 },
+    { "anti_lag", 0 }, { "queue", 2 }, { "pair_drop", 0 }, { "hdr", 0 }, { "pan_fix", 10 }, { "fsr3_cost", 2 },
     { "debugger_wait", 25 }, { "limit_back", 0 },
 #ifdef NG_DEBUG_BUILD
     { "intro", 1 }, /* a USER switch in beta1, the debug build's since the logo is always on in a release build */

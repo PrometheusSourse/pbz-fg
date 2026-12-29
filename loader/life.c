@@ -196,7 +196,7 @@ static int older_ended(void)
     return 1;
 }
 
-int ng_life_take(void)
+int ng_life_take(int first_install)
 {
     char lock[200], before[64];
     path(lock, sizeof lock, NG_LIFE_LOCK);
@@ -204,7 +204,7 @@ int ng_life_take(void)
     const int others = L.os->named(NG_PROC_NAME, 0);
     if ((old <= 0 || old == L.self) && !others) {
         lock_write(lock); /* first: a loader sent after this one finds it while it waits below */
-        if (older_ended())
+        if ((!first_install || L.os->game() > 0) && older_ended())
             snprintf(L.instance, sizeof L.instance, "replaced a loader built before int3 (it took the stop file)");
         else
             snprintf(L.instance, sizeof L.instance, "the only one");

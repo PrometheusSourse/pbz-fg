@@ -56,7 +56,7 @@ uint64_t sceKernelGetTscFrequency(void);
 #define NG_SCREEN_MEASURE_WAIT_MS 120000 /* the longest a notification waits for the display measure once the waits after
                                           * the launch are over (screen_wait_end) */
 #define NG_MVFG_DIR "/data/ps5-fg" /* ps5-mvfg's folder: its lock files are read (loader/life.c), nothing else */
-#define NG_VERSION  "0.4.2"
+#define NG_VERSION  "0.4.2-pbz-dev"
 #define NG_LAUNCH_WAIT_S 600u
 
 #ifdef NG_DEBUG_BUILD
@@ -530,15 +530,19 @@ static int write_status(const char *state, int code)
                       (unsigned long long)r.apply.calls, r.apply.cut, r.apply.fov);
         for (int i = 0; i < NG_APPLY_IMAGES; i++)
             n += image_line(text + n, sizeof text - (size_t)n, names[i], &r.apply, i);
-        if (r.apply.pbz_diag) {
-            static const char *const why_s[9] = { "none", "ok", "rdg_vq", "rhi_vq", "no_tsharp", "bad_base", "bad_dims", "bad_fmt", "no_vq" };
+        if (r.apply.pbz_diag || r.apply.pbz_direct) {
+            static const char *const why_s[11] = { "none", "ok", "rdg_vq", "rhi_vq", "no_tsharp", "bad_base", "bad_dims", "bad_fmt", "no_vq", "pin_refused", "unstable_or_missing" };
             const unsigned dw = r.apply.pbz_diag & 0xffu, mw = (r.apply.pbz_diag >> 8) & 0xffu;
             const unsigned fmt = r.apply.pbz_diag >> 16;
             const unsigned dim = r.apply.pbz_diag_dim;
             n += snprintf(text + n, sizeof text - (size_t)n,
-                          "pbz_extract=depth:%s motion:%s last_fmt=%u last_size=%ux%u\n",
-                          dw < 9u ? why_s[dw] : "?", mw < 9u ? why_s[mw] : "?",
-                          fmt, dim >> 16, dim & 0xffffu);
+                          "pbz_extract=depth:%s motion:%s last_fmt=%u last_size=%ux%u\n"
+                          "pbz_pins=active %u/32 peak %u last_ref_held %u overflow %u last_ref_events %u cas_retries %u\n",
+                          dw < 11u ? why_s[dw] : "?", mw < 11u ? why_s[mw] : "?",
+                          fmt, dim >> 16, dim & 0xffffu,
+                          (unsigned)r.apply.pbz_pins_active, (unsigned)r.apply.pbz_pins_peak,
+                          (unsigned)r.apply.pbz_pins_last_ref, (unsigned)r.apply.pbz_pins_overflow,
+                          (unsigned)r.apply.pbz_pins_last_held, (unsigned)r.apply.pbz_pins_cas_retry);
         }
         /* scene changes (core/scene.c): frames of the game counted, and what their added frames became */
         n += snprintf(text + n, sizeof text - (size_t)n,
@@ -810,7 +814,8 @@ static void screen_seen(const struct ng_shared *p, const struct ng_inject_result
 static void mode_change(const struct ng_shared *p, const struct ng_cfg *cfg)
 {
     const int want = NG_SW(cfg, mode);
-    change_want = want, change_now = NG_SW(cfg, mode_now);
+    change_want = want;
+    change_now = lr.game && lr.game->unlock_data && NG_SW(cfg, mode_now);
     ng_change_refusal_clear(&change, want);
     const int next = ng_change_next(&change, want, screen.mode, change_now);
     if (next == NG_CHANGE_NEXT_ASK && !screen_note_due && !screen_keep_due && screen.launch >= 0 &&
@@ -1290,7 +1295,7 @@ static int run_once(int *launch, pid_t *game, long long *game_start)
     ng_life_quiet(!NG_SW(&boot.cfg, intro));
 
     if (skipped < 0) { /* first run: write the defaults, so the user has a file to edit */
-        int n = ng_preset_print(&boot.cfg, NULL, 0, text, sizeof text); /* each line behind a #: all are defaults */
+        int n = ng_pbz_defaults_print(&boot.cfg, text, sizeof text); /* each line behind a #: all are defaults */
         if (n > 0)
             write_file(NG_SETTINGS, text, (size_t)n);
     }
@@ -1666,7 +1671,7 @@ static void card_licence(const char *path)
 
 int main(void)
 {
-    mkdir(NG_DIR, 0777);
+    const int first_install = mkdir(NG_DIR, 0777) == 0;
     card_licence(NG_DIR "/card_glyphs.LICENCE.txt");
     ng_bb_init(NG_DIR); /* the log that survives a console crash (loader/blackbox.h) */
     ng_bb("loader start: version " NG_VERSION ", " NG_FLAVOUR " build, pid %d", (int)getpid());
@@ -1678,7 +1683,7 @@ int main(void)
         load_settings(&cfg);
         ng_life_quiet(!NG_SW(&cfg, intro));
     }
-    if (!ng_life_take()) {
+    if (!ng_life_take(first_install)) {
         ng_bb("loader ends: another loader is with the running game");
         return 1; /* another loader is with the running game (notified) */
     }

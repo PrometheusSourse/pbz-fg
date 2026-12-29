@@ -70,14 +70,6 @@ struct ng_access {
     /* the last piece of a write that failed, for the black box: what the debugger call returned and its errno, and
      * whether it said 0 and the piece did not read back */
     int fail_said, fail_errno, fail_back;
-    /* Writes by the raw way into a game that runs (not held stopped). Seen on firmware 11.60 (2026-12-09): the
-     * debugger call's write fails for every piece, into a stopped game as well, while its read works; with the raw way
-     * kept to a held stop, no setting, counter or menu write reached the running game (100 of 100 refused). With this
-     * set, a write into the running game takes the raw way when the game is still listed alive and the SDK's proc is
-     * the system's, both asked right before the call, and after the fence's word was read. The window in which a game
-     * closed from the shell can be torn down under the page walk is one write long. Reads stay as they were */
-    int raw_running;
-    unsigned writes_raw_running;
 };
 
 #define NG_ACCESS_MARK 0xa5u
@@ -182,9 +174,6 @@ static inline int ng_access_wr(struct ng_access *a, ng_fence_rd fence_rd, pid_t 
             if (ng_access_raw_ok(a, pid)) {
                 ok = a->os->raw_copyin(pid, src, (intptr_t)at, k) == 0 && ng_access_same(a, pid, at, src, k);
                 a->writes_raw += ok;
-            } else if (a->raw_running && !a->os->gone(pid) && a->os->proc_ok(pid)) {
-                ok = a->os->raw_copyin(pid, src, (intptr_t)at, k) == 0 && ng_access_same(a, pid, at, src, k);
-                a->writes_raw_running += ok;
             } else {
                 a->raw_refused++;
             }
@@ -205,11 +194,11 @@ static inline int ng_access_status(char *out, size_t cap, const struct ng_access
 {
     const int n = snprintf(out, cap,
                            "game_access=reads %u, read failures %u (short %u), pieces read by the raw path %u (game "
-                           "stopped), writes by the system's call %u, writes by the raw path %u (game stopped) and %u (game "
-                           "running), write failures %u, raw path refused %u, refused by the fence %u (word unread %u), "
+                           "stopped), writes by the system's call %u, writes by the raw path %u (game stopped), "
+                           "write failures %u, raw path refused %u, refused by the fence %u (word unread %u), "
                            "ticks cut short %u\n",
                            a->reads, a->read_fails, a->read_short, a->reads_raw, a->writes_system, a->writes_raw,
-                           a->writes_raw_running, a->write_fails, a->raw_refused, a->fence.refused, a->fence.unread, cut);
+                           a->write_fails, a->raw_refused, a->fence.refused, a->fence.unread, cut);
     return n < 0 || (size_t)n >= cap ? 0 : n;
 }
 

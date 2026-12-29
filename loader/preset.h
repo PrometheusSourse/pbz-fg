@@ -42,6 +42,9 @@ int ng_preset_status(char *out, size_t cap);
  * NULL = none) does not set itself is written behind a # when its value is its default, so a later default reaches
  * it; with a preset chosen in cfg, a setting a preset may set is written behind a # whatever its value when `text`
  * does not set it, so the preset stays in charge. Returns the length or -1 */
+/* A compact, commented PBZ template for a new settings file only. */
+int ng_pbz_defaults_print(const struct ng_cfg *cfg, char *out, unsigned cap);
+
 int ng_preset_print(const struct ng_cfg *cfg, const char *text, unsigned len, char *out, unsigned cap);
 
 /* One setting of the settings file set to `value` on every line that sets it (the parser takes the last), every other

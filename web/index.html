@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a0a0b">
-<title>Phantom Blade Zero · FGNG</title>
+<title>Phantom Blade Zero · Frame Generation NG</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23b3121a'/%3E%3Ctext x='32' y='45' font-size='40' text-anchor='middle' fill='%23efe8da' font-family='serif'%3E%E9%9B%B6%3C/text%3E%3C/svg%3E">
 <style>
 /* Phantom Blade Zero: ink, vermilion, ivory, aged gold */
@@ -139,8 +139,8 @@ footer { text-align: center; color: rgba(163, 154, 136, .6); font-size: .74rem; 
 <nav id="nav" aria-label="Sections"></nav>
 <main>
   <div id="gate">
-    <p id="gate-text">To change settings, enter the 6-digit key. It is shown on the TV under the QR code (FGNG Settings &rarr; Phone Settings), and in web.txt in NG's folder on the console.</p>
-    <form id="gate-form"><input id="gate-code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="000000" aria-label="The page's key"><button>Unlock</button></form>
+    <p id="gate-text">Enter the 6-digit code to change settings. It is shown on your TV under the QR code (when enabled) and stored in web.txt inside the NG folder on the console.</p>
+    <form id="gate-form"><input id="gate-code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="000000" aria-label="Settings access code"><button>Unlock</button></form>
   </div>
   <div id="list"></div>
   <section id="s-files">
@@ -151,7 +151,7 @@ footer { text-align: center; color: rgba(163, 154, 136, .6); font-size: .74rem; 
         <a class="act ghost" id="a-report" href="#">Download report.zip</a>
         <a class="act ghost" id="a-report-prev" href="#">Download report-prev.zip</a>
       </div>
-      <p class="desc" style="padding: 0 1rem .9rem; margin: 0">Phantom Blade Zero profile: TSR direct hook, motion-blur bypass, 60 FPS frame-step unlock. Settings are written to <b>settings.txt</b> on the console.</p>
+      <p class="desc" style="padding: 0 1rem .9rem; margin: 0">Phantom Blade Zero profile (PPSA34579, 01.304.642): direct TSR hook, motion-blur parameter override, frame-step unlock, and 4K backbuffer-alpha UI masks. Settings are saved to <b>settings.txt</b> on the console.</p>
     </div>
   </section>
 </main>
@@ -161,22 +161,12 @@ footer { text-align: center; color: rgba(163, 154, 136, .6); font-size: .74rem; 
 <script>
 "use strict";
 /* the settings table of this build (switches/switches.def), put in by tools/gen_webui.py */
-const T = /*NG_SCHEMA*/{"sections":[],"rows":{},"switches":[]}/*NG_SCHEMA_END*/;
+const T = /*NG_SCHEMA*/{"sections":[],"advanced":[],"rows":{},"switches":[]}/*NG_SCHEMA_END*/;
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 let key = "", auth = 0, values = {}, rows = {}, busy = 0, lost = 0;
 
-/* the PBZ page: only these rows, in this order. Add or remove names to change the page. */
-const PBZ = {
-  sections: [
-    { id: "fg", title: "Frame Generation", rows: ["enabled", "mode", "generator"] },
-    { id: "picture", title: "Picture", rows: ["hdr", "sharpen", "color"] },
-    { id: "overlay", title: "Overlay", rows: ["fps_counter"] },
-    { id: "system", title: "System", rows: ["auto_launch", "web_qr", "web", "report"] },
-  ],
-  advanced: ["anti_lag", "queue", "scenes", "hud", "ui_masks", "counter_box", "mode_now", "force_120hz", "limit_back"],
-};
-const LABELS = { mode_now: "Mode Now (live switch)", force_120hz: "Force 120 Hz Output", limit_back: "Frame Limit Back" };
+const LABELS = { pace_grid: "Frame pacing", force_120hz: "120 Hz detection" };
 
 /* the code: from the address the QR code gave (then out of the address bar), else the one this browser kept */
 try {
@@ -195,17 +185,17 @@ function toast(text, bad) {
 function control(s, row) {
   const m = T.rows[s.name], opts = m && m.options;
   const top = el("div", "top"), name = el("div", "name", m ? m.label : (LABELS[s.name] || s.name));
-  if (m) name.appendChild(el("small", "", s.name));
-  if (m && m.start) { const t = el("span", "tag", "next start"); t.title = "Takes effect at the game's next start"; name.insertBefore(t, name.querySelector("small")); }
-  const pre = el("span", "tag p", "preset"); pre.title = "Set by the preset. Change it here and your value wins."; pre.hidden = true;
+  if (m || LABELS[s.name]) name.appendChild(el("small", "", s.name));
+  if (m && m.start) { const t = el("span", "tag", "next start"); t.title = "Takes effect on the next game start"; name.insertBefore(t, name.querySelector("small")); }
+  const pre = el("span", "tag p", "preset"); pre.title = "Set by the active preset. Changing it overrides the preset."; pre.hidden = true;
   name.insertBefore(pre, name.querySelector("small"));
   top.appendChild(name); row.appendChild(top);
-  const short = m && m.text ? m.text : "";
+  const short = m && m.text ? m.text : s.text;
   if (short) row.appendChild(el("p", "desc", short));
   if (s.text && s.text !== short) {
     row.appendChild(el("p", "desc long", s.text));
     const b = el("button", "more", "Details"); b.type = "button";
-    b.onclick = () => { b.textContent = row.classList.toggle("open") ? "Less" : "Details"; };
+    b.onclick = () => { b.textContent = row.classList.toggle("open") ? "Hide" : "Details"; };
     row.appendChild(b);
   }
   const set = (v) => change(s, v, row);
@@ -228,7 +218,7 @@ function control(s, row) {
       r.oninput = () => { n.value = r.value; }; r.onchange = () => set(+r.value); box.appendChild(r); }
     else { const dn = el("button", "", "−"), up = el("button", "", "+"); dn.type = up.type = "button";
       dn.onclick = () => set(Math.max(s.min, +n.value - 1)); up.onclick = () => set(Math.min(s.max, +n.value + 1)); box.appendChild(dn); box.appendChild(up); }
-    n.onchange = () => { const v = Math.round(+n.value); if (Number.isFinite(v) && v >= s.min && v <= s.max) set(v); else { toast(s.min + " to " + s.max, 1); show(values[s.name]); } };
+    n.onchange = () => { const v = Math.round(+n.value); if (Number.isFinite(v) && v >= s.min && v <= s.max) set(v); else { toast("Value must be between " + s.min + " and " + s.max, 1); show(values[s.name]); } };
     box.appendChild(n); row.insertBefore(box, row.children[1] || null);
     show = (v) => { if (document.activeElement !== n) n.value = v; if (r && document.activeElement !== r) r.value = v; };
   }
@@ -254,14 +244,14 @@ function build() {
   const list = $("list"), by = {};
   T.switches.forEach((s) => { by[s.name] = s; });
   const shown = new Set();
-  PBZ.sections.forEach((sec) => {
+  T.sections.forEach((sec) => {
     const box = el("section"), card = el("div", "card");
     box.id = "s-" + sec.id;
     box.appendChild(el("h2", "", sec.title));
     sec.rows.forEach((n) => { if (!by[n]) return; const row = el("div", "row"); control(by[n], row); card.appendChild(row); shown.add(n); });
     box.appendChild(card); list.appendChild(box); nav(box, sec.title);
   });
-  const adv = PBZ.advanced.filter((n) => by[n]);
+  const adv = T.advanced.filter((n) => by[n]);
   if (adv.length) {
     const d = el("details"), sum = el("summary"), card = el("div", "card");
     sum.appendChild(el("h2", "", "Advanced"));
@@ -271,12 +261,12 @@ function build() {
     const box = el("section", "all"); box.id = "s-advanced"; box.appendChild(d); list.appendChild(box); nav(box, "Advanced");
   }
   nav($("s-files"), "Console");
-  $("foot").textContent = "Phantom Blade Zero · " + shown.size + " settings + " + adv.length + " advanced · changes go to settings.txt on the console";
+  $("foot").textContent = "Phantom Blade Zero · " + shown.size + " primary + " + adv.length + " advanced settings · saved to settings.txt on console";
 }
 
 /* --- the console --- */
-const GAME = { "running": "Frame gen running", "paused": "Frame gen paused", "unlocked": "Unlocked", "waiting-for-game": "Waiting for the game",
-  "starting": "Starting", "stopped": "Stopped", "left-alone": "Game left alone" };
+const GAME = { "running": "Frame gen active", "paused": "Frame gen paused", "unlocked": "Unlocked", "waiting-for-game": "Waiting for game",
+  "starting": "Starting", "stopped": "Stopped", "left-alone": "Game not hooked" };
 const GATE = $("gate-text").textContent;
 function take(j) {
   lost = 0;
@@ -287,11 +277,11 @@ function take(j) {
   fp.hidden = !(j.game === "running" && f[1] > 0);
   if (!fp.hidden) { fp.innerHTML = ""; fp.append(el("b", "", f[0].toFixed(0)), " → ", el("b", "", f[1].toFixed(0)), " fps"); }
   const a = $("p-auth");
-  a.textContent = auth === 1 ? "Unlocked" : auth < 0 ? "Locked for a minute" : "Read only"; a.className = "pill" + (auth === 1 ? " ok" : " bad");
+  a.textContent = auth === 1 ? "Unlocked" : auth < 0 ? "Locked for a minute" : "Read-only"; a.className = "pill" + (auth === 1 ? " ok" : " bad");
   if (auth === 0 && key) { key = ""; try { localStorage.removeItem("ngk"); } catch (e) {} } /* a code that is not right is not sent again */
   $("gate").style.display = auth === 1 ? "none" : "block";
   $("gate-form").hidden = auth < 0;
-  $("gate-text").textContent = auth < 0 ? "Too many wrong keys. Wait a minute, then try again." : GATE;
+  $("gate-text").textContent = auth < 0 ? "Too many wrong codes. Wait a minute and try again." : GATE;
   $("a-status").href = auth === 1 ? "status.txt?k=" + key : "#"; $("a-report").href = auth === 1 ? "report.zip?k=" + key : "#"; $("a-report-prev").href = auth === 1 ? "report-prev.zip?k=" + key : "#";
   for (const n in j.s) {
     values[n] = j.s[n][0];
@@ -308,17 +298,17 @@ async function ask(url, post) {
 async function refresh() {
   if (busy || document.hidden) return;
   try { take(await ask("api/state" + (key ? "?k=" + key : ""))); }
-  catch (e) { if (++lost === 2) { $("p-game").textContent = "No answer from the console"; $("p-game").className = "pill bad"; } }
+  catch (e) { if (++lost === 2) { $("p-game").textContent = "Console unreachable"; $("p-game").className = "pill bad"; } }
 }
 async function change(s, v, row) {
-  if (auth !== 1) { toast("Enter the key first", 1); $("gate-code").focus(); rows[s.name].show(values[s.name]); return; }
-  if (s.name === "web" && !v && !confirm("Turn this page off? It comes back with web=1 in settings.txt, or from the game's FGNG Settings.")) { rows[s.name].show(values[s.name]); return; }
+  if (auth !== 1) { toast("Enter the code first", 1); $("gate-code").focus(); rows[s.name].show(values[s.name]); return; }
+  if (s.name === "web" && !v && !confirm("Disable the web UI? You can re-enable it by setting web=1 in /data/ps5-fg-ng/settings.txt.")) { rows[s.name].show(values[s.name]); return; }
   busy++; row.classList.add("busy"); rows[s.name].show(v);
   try {
     const j = await ask("api/set?k=" + key + "&name=" + s.name + "&value=" + v, 1);
     row.classList.remove("busy"); take(j);
     const m = T.rows[s.name];
-    toast(m && m.start ? "Saved. It takes effect at the game's next start." : "Saved");
+    toast(m && m.start ? "Saved. Takes effect on next game start." : "Saved");
     if (s.name === "web_port") setTimeout(() => { location.href = location.protocol + "//" + location.hostname + ":" + v + "/?k=" + key; }, 1500);
   } catch (e) { row.classList.remove("busy"); rows[s.name].show(values[s.name]); toast(String(e.message || e), 1); }
   busy--;
@@ -326,11 +316,11 @@ async function change(s, v, row) {
 $("gate-form").onsubmit = (e) => {
   e.preventDefault();
   const k = $("gate-code").value.trim();
-  if (!/^[0-9]{6}$/.test(k)) { toast("The key has 6 digits", 1); return; }
+  if (!/^[0-9]{6}$/.test(k)) { toast("Code must be 6 digits", 1); return; }
   key = k; try { localStorage.setItem("ngk", k); } catch (x) {}
-  refresh().then(() => { if (auth === 1) { toast("Unlocked"); $("gate-code").value = ""; } else if (auth === 0) toast("That key is not right", 1); });
+  refresh().then(() => { if (auth === 1) { toast("Unlocked"); $("gate-code").value = ""; } else if (auth === 0) toast("Wrong code", 1); });
 };
-for (const id of ["a-status", "a-report", "a-report-prev"]) $(id).addEventListener("click", (e) => { if (auth !== 1) { e.preventDefault(); toast("Enter the key first", 1); } });
+for (const id of ["a-status", "a-report", "a-report-prev"]) $(id).addEventListener("click", (e) => { if (auth !== 1) { e.preventDefault(); toast("Enter the code first", 1); } });
 build(); refresh();
 setInterval(refresh, 2000);
 document.addEventListener("visibilitychange", refresh);

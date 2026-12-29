@@ -6,10 +6,10 @@
 web/index.html with this build's settings table put into it (between /*NG_SCHEMA*/ and /*NG_SCHEMA_END*/), gzip, as
 the C array ng_webui_gz with its length ng_webui_gz_len. The table, from switches/switches.def:
 
-  sections  the NG_SECTION titles in their order, each with the names of its NG_MENU rows
+  sections  groups selected by the PBZ profile, in display order
   rows      for a setting with an NG_MENU line: its label, its short text, start (1 = takes effect at the game's
             next start), and options [[value, name], ...] when the line names its values
-  switches  every setting in table order: name, cls, def, min, max, text
+  switches  PBZ settings in display order: name, cls, def, min, max, text
 
 The release build's page has no DEBUG setting (the loader takes none either); --debug keeps them. The page's logo is
 not in it: the page draws NG's start-screen mark from the picture the core carries (GET /logo.bin).
@@ -19,6 +19,7 @@ import gzip
 import json
 import re
 import sys
+from pathlib import Path
 
 SWITCH = re.compile(r'^NG_SWITCH\(\s*(\w+)\s*,\s*(USER|TUNE|DEBUG)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*[01]\s*,\s*"([^"\\]*)"\s*\)\s*$')
 SECTION = re.compile(r'^NG_SECTION\(\s*(\w+)\s*,\s*"([^"\\]*)"\s*\)\s*$')
@@ -78,10 +79,50 @@ def table(path, debug):
                 row["options"] = options
             rows[name] = row
             sections[-1]["rows"].append(name)
-    sections = [s for s in sections if s["rows"]]
-    if not switches:
-        sys.exit(f"{path}: no settings")
-    return dict(sections=sections, rows=rows, switches=switches)
+    titles = {"fg": "Frame Generation", "picture": "Picture", "overlay": "Overlay", "system": "System"}
+    pbz_en = {
+        "enabled": dict(label="Frame generation"),
+        "mode": dict(label="Frame-rate mode", start=1, options=[[0, "30 → 60"], [1, "40 → 120"], [2, "60 → 120"], [3, "Unlocked"]]),
+        "generator": dict(label="Generator", options=[[0, "MOTION"], [1, "FSR3"]]),
+        "hdr": dict(label="HDR output", options=[[0, "Auto"], [1, "Force 10-bit"], [2, "Force 8-bit"]]),
+        "sharpen": dict(label="Sharpening"),
+        "color": dict(label="Color profile", options=[[0, "Off"], [1, "Soft"], [2, "Vivid"], [3, "Cinema"]]),
+        "fps_counter": dict(label="FPS counter", options=[[0, "Off"], [1, "FPS"], [2, "Detailed"], [3, "Graph"]]),
+        "auto_launch": dict(label="Auto-launch", start=1),
+        "web_qr": dict(label="Phone settings QR"),
+        "web": dict(label="Settings web UI"),
+        "report": dict(label="Save report.zip"),
+        "anti_lag": dict(label="Anti-Lag"),
+        "queue": dict(label="Flip queue"),
+        "scenes": dict(label="Scene changes", options=[[0, "REAL"], [1, "BLEND"], [2, "MIXED"]]),
+        "ui_masks": dict(label="UI masks", options=[[0, "Off"], [1, "On"], [2, "On (highlight UI)"]]),
+        "counter_box": dict(label="Counter backdrop"),
+        "pace_grid": dict(label="Frame pacing", start=0, options=[[0, "Queue only"], [1, "Cushioned"], [2, "Low latency"]]),
+        "force_120hz": dict(label="120 Hz detection", start=1, options=[[0, "System only"], [1, "Display measure"], [2, "Force 120 Hz"]]),
+    }
+    groups = {key: [] for key in [*titles, "advanced"]}
+    selected, labels = {}, {}
+    profile = Path(path).with_name("pbz.def")
+    for line in profile.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("PBZ_ROW"):
+            continue
+        m = re.fullmatch(r'PBZ_ROW\((\w+), (\w+), "([^"]+)"\)', line)
+        if not m:
+            sys.exit(f"{profile}: invalid row {line}")
+        group, name, help_text = m.groups()
+        if group not in groups or name in selected or name not in by or by[name] not in switches:
+            sys.exit(f"{profile}: unknown or duplicate row {name}")
+        groups[group].append(name)
+        selected[name] = dict(by[name], text=help_text)
+        base = dict(rows[name]) if name in rows else dict(label=name, start=0)
+        if name in pbz_en:
+            base.update(pbz_en[name])
+        base["text"] = help_text
+        labels[name] = base
+    if not selected:
+        sys.exit(f"{profile}: empty profile")
+    return dict(sections=[dict(id=k, title=v, rows=groups[k]) for k, v in titles.items()],
+                advanced=groups["advanced"], rows=labels, switches=list(selected.values()))
 
 
 def main():

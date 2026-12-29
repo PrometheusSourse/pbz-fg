@@ -68,8 +68,9 @@ void ng_life_init(const char *dir, const char *settings, const char *mvfg_dir, c
 
 /* --- one loader --- */
 /* At the loader's start: 1 = this loader is the one (an older one replaced, if any), 0 = refused (notified). With no
- * lock and no loader by name, the stop file is made once for a loader built before int3 (life.c older_ended) */
-int ng_life_take(void);
+ * lock and no loader by name, probe for older versions unless the loader just
+ * created its data directory and no game is running. */
+int ng_life_take(int first_install);
 /* 1 when a newer loader took the lock: this one ends (asked while it waits) */
 int ng_life_replaced(void);
 /* at the end: the lock goes when it is this loader's */

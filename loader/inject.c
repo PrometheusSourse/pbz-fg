@@ -142,7 +142,7 @@ static int gone(pid_t pid);
 static int proc_ok(pid_t pid);
 static const struct ng_access_os access_os = { mdbg_copyout, mdbg_copyin, kernel_proc_copyout, kernel_proc_copyin,
                                                held_stopped, gone, proc_ok };
-static struct ng_access acc = { .os = &access_os, .raw_running = 1 }; /* its fence (loader/fence.h): no write into a game on its way out */
+static struct ng_access acc = { .os = &access_os }; /* its fence (loader/fence.h): no write into a game on its way out */
 /* the UI layer's reads (loader/uiscan.c), counted apart: many of them probe pointers that may lead nowhere, and fail
  * by design. Not in acc's counts, and not the black box's first failed read */
 static struct ng_access ui_acc = { .os = &access_os };
@@ -955,11 +955,8 @@ static const struct ng_patch *step_place(const struct ng_game *game)
     if (game->unlock_data) {
         for (int i = 0; i < 4 && game->unlock[i].at && !p; i++)
             p = game->unlock[i].at == game->unlock_data ? &game->unlock[i] : NULL;
-    } else if (game->unlock[0].at) {
-        /* PBZ's .unlock has the game's two 1/30 code places and no separate data place: the start already holds NG's
-         * 1/60 there, so the live change confirms that place rather than returning "could not be lifted" */
-        p = &game->unlock[0];
     }
+    /* PBZ has no data-only frame limit. Its two code sites are launch-only. */
     return p && p->bytes == 4 ? p : NULL;
 }
 
@@ -1055,7 +1052,7 @@ int ng_inject_launch(struct ng_launch_result *r, unsigned wait_seconds, int (*wa
     r->mode_launch = -1; /* decided in the launch stop */
     rights();
     /* a new game: fenced once its launch block is known to be there; the counts are this game's */
-    acc = (struct ng_access){ .os = &access_os, .raw_running = 1 };
+    acc = (struct ng_access){ .os = &access_os };
     ui_acc = (struct ng_access){ .os = &access_os };
     watch_acc = (struct ng_access){ .os = &access_os };
     live_acc = (struct ng_access){ .os = &access_os };
@@ -1329,58 +1326,8 @@ look:
     }
     r->wrote = 1; /* from here on NG's pieces may be in the game (loader/life.c: the skip marker) */
     int ok = wr(pid, launch_at, &l, sizeof l) == 0 && wr(pid, stub_at, stub, ng_regstub_bin_len) == 0;
-    if (ok && l.fn_configure_output) {
-        /* find the game's GOT slots for the system video functions: SetFlipRate is the game's 60/120 selector in the
-         * video output path; log its slot and the ConfigureOutput slot */
-        const uint64_t set_rate = symbol(pid, video_libs, "sceVideoOutSetFlipRate", NULL);
-        const uint64_t lo = base + game->register_slot - 0x40000, hi = base + game->flip_slot + 0x40000;
-        for (uint64_t a = lo; a < hi; a += 8) {
-            uint64_t v = 0;
-            if (rd(pid, a, &v, 8) == 0 && (v == l.fn_configure_output || (set_rate && v == set_rate)))
-                ng_bb_nosync("launch: GOT at %#llx -> %#llx (%s)", (unsigned long long)a, (unsigned long long)v,
-                             v == l.fn_configure_output ? "ConfigureOutput" : "SetFlipRate");
-        }
-        if (set_rate)
-            ng_bb_nosync("launch: sceVideoOutSetFlipRate at %#llx", (unsigned long long)set_rate);
-        /* force 120 Hz after the prologue, at the mode-consuming mov rdx,r13 (fn+0x4c): only when a 120 Hz mode is
-         * requested, and only if the bytes at fn+0x4c match the expected FW 13.60 sequence (or an earlier NG jump to
-         * this same cave). The system library is shared/persistent across launches, so never write blindly on other
-         * firmwares. */
-        if (hz120) {
-            static const uint8_t orig11[11] = { 0x4c, 0x89, 0xea, 0x4c, 0x89, 0xe1, 0x4d, 0x89, 0xf8, 0xff, 0xd0 };
-            const uint64_t fn = l.fn_configure_output;
-            const uint64_t cave_at = (base + game->pad_hi - 0x40) & ~15ull; /* the end of the code padding, clear of the stubs */
-            if (cave_at + 0x20 <= base + game->pad_hi) {
-                static const uint8_t head[13] = { 0xba, 0x0f, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xe1, 0x4d, 0x89, 0xf8, 0xff, 0xd0 };
-                uint8_t have[11], cave[18], patch[11];
-                const int32_t back_rel = (int32_t)((int64_t)(fn + 0x57) - (int64_t)(cave_at + 18));
-                const int32_t to_cave = (int32_t)((int64_t)cave_at - (int64_t)(fn + 0x4c + 5));
-                memcpy(cave, head, sizeof head);
-                cave[13] = 0xe9;
-                memcpy(cave + 14, &back_rel, 4);
-                patch[0] = 0xe9;
-                memcpy(patch + 1, &to_cave, 4);
-                memset(patch + 5, 0x90, 6);
-                if (rd(pid, fn + 0x4c, have, sizeof have) != 0) {
-                    ng_bb_nosync("launch: could not read %#llx+0x4c; 120 Hz trampoline skipped",
-                                 (unsigned long long)fn);
-                } else if (memcmp(have, orig11, sizeof orig11) != 0 && memcmp(have, patch, sizeof patch) != 0) {
-                    ng_bb_nosync("launch: %#llx+0x4c bytes %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x do not match; 120 Hz trampoline skipped",
-                                 (unsigned long long)fn, have[0], have[1], have[2], have[3], have[4], have[5], have[6],
-                                 have[7], have[8], have[9], have[10]);
-                } else if (wr(pid, cave_at, cave, sizeof cave) == 0 && wr(pid, fn + 0x4c, patch, sizeof patch) == 0) {
-                    ng_bb_nosync("launch: forced 120 Hz after the prologue at %#llx (cave %#llx)",
-                                 (unsigned long long)fn, (unsigned long long)cave_at);
-                } else {
-                    ng_bb_nosync("launch: could not write the 120 Hz trampoline at %#llx (cave %#llx)",
-                                 (unsigned long long)fn, (unsigned long long)cave_at);
-                }
-            } else {
-                ng_bb_nosync("launch: no room for the 120 Hz cave after the padstub (cave %#llx, pad end %#llx)",
-                             (unsigned long long)cave_at, (unsigned long long)(base + game->pad_hi));
-            }
-        }
-    }
+    /* The existing display negotiation handles the requested refresh rate.
+     * Never modify the system video library or scan unrelated import slots. */
     uint64_t now = 0;
     ok = ok && rd(pid, slot, &now, 8) == 0 && now == original;
     if (ok && budget_ok)
@@ -1735,7 +1682,7 @@ static int apply_piece_build(const struct ng_game *game, uint64_t block_at, uint
 }
 
 /* a TAutoConsoleVariable<float>: +0x10 points at its two current values. 1 = written, 0 = already that, -1 = not
- * touched. The old values are kept for the end. */
+ * changed or restored, -2 = undo still needed. Keep both original values. */
 static int cvar_set(pid_t pid, uint64_t object, uint32_t bits, uint64_t *shadow_out, uint32_t old_out[2])
 {
     uint64_t shadow = 0;
@@ -1746,8 +1693,11 @@ static int cvar_set(pid_t pid, uint64_t object, uint32_t bits, uint64_t *shadow_
     old_out[0] = old[0], old_out[1] = old[1];
     if (old[0] == bits && old[1] == bits)
         return 0;
-    if (wr(pid, shadow, &bits, 4) != 0 || wr(pid, shadow + 4, &bits, 4) != 0)
-        return -1;
+    if (wr(pid, shadow, &bits, 4) != 0 || wr(pid, shadow + 4, &bits, 4) != 0) {
+        /* A failed verification can still mean a partial write. Preserve the
+         * undo record if immediate restoration also fails. */
+        return wr(pid, shadow, old, sizeof old) == 0 ? -1 : -2;
+    }
     return 1;
 }
 
@@ -1766,7 +1716,7 @@ static int pbz_direct_hook(struct ng_inject_result *r, struct hooks *h)
     const uint64_t motion_site = h->base + game->direct.motion_call;
     const uint64_t create = h->base + game->direct.create_texture;
     const uint64_t call_original = h->base + game->upscaler[0].apply;
-    uint8_t call_was[5], depth_was[5], motion_was[5], branch_was[2];
+    uint8_t call_was[5], depth_was[5], motion_was[5], branch_was[2] = {0};
     if (!call_is(pid, call_site, call_original, call_was) || !call_is(pid, depth_site, create, depth_was) ||
         !call_is(pid, motion_site, create, motion_was)) {
         ng_bb_nosync("probe: PBZ direct: a call site is not the game's (call %#llx depth %#llx motion %#llx)",
@@ -1791,6 +1741,7 @@ static int pbz_direct_hook(struct ng_inject_result *r, struct hooks *h)
     memset(&a, 0, sizeof a);
     a.magic = NG_APPLY_MAGIC;
     a.fn_original = call_original;
+    a.pbz_direct = 1;
     if (wr(pid, h->apply_at, &a, sizeof a) != 0)
         return 0;
     h->taken.piece = apply_piece_len(game);
@@ -1803,7 +1754,8 @@ static int pbz_direct_hook(struct ng_inject_result *r, struct hooks *h)
         return 0;
     }
     uint8_t now[5];
-    int wrote_call = 0, wrote_depth = 0, wrote_motion = 0, wrote_branch = !game->direct.branch_at || no_cvars;
+    const int need_branch = game->direct.branch_at && !no_cvars;
+    int wrote_call = 0, wrote_depth = 0, wrote_motion = 0, wrote_branch = 0;
     call_enc(call_site, h->apply_stub_at, now);
     if (wr(pid, call_site, now, 5) == 0)
         wrote_call = 1;
@@ -1813,11 +1765,11 @@ static int pbz_direct_hook(struct ng_inject_result *r, struct hooks *h)
     call_enc(motion_site, h->apply_stub_at + motion_off, now);
     if (wrote_depth && wr(pid, motion_site, now, 5) == 0)
         wrote_motion = 1;
-    if (!no_cvars && wrote_motion && game->direct.branch_at &&
+    if (need_branch && wrote_motion &&
         wr(pid, h->base + game->direct.branch_at, game->direct.branch_now, 2) == 0)
         wrote_branch = 1;
-    if (!wrote_call || !wrote_depth || !wrote_motion || !wrote_branch) {
-        if (wrote_branch)
+    if (!wrote_call || !wrote_depth || !wrote_motion || (need_branch && !wrote_branch)) {
+        if (need_branch && wrote_motion)
             (void)wr(pid, h->base + game->direct.branch_at, branch_was, 2);
         if (wrote_motion)
             (void)wr(pid, motion_site, motion_was, 5);
@@ -1939,10 +1891,9 @@ static int pbz_direct_unhook(pid_t pid, struct hooks *h)
             ok = 0;
     }
     for (int i = 0; i < 8; i++)
-        if (h->apply_cvar_on[i] > 0 && h->apply_cvar_shadow[i]) {
-            (void)wr(pid, h->apply_cvar_shadow[i], &h->apply_cvar_was[i][0], 4);
-            (void)wr(pid, h->apply_cvar_shadow[i] + 4, &h->apply_cvar_was[i][1], 4);
-        }
+        if ((h->apply_cvar_on[i] > 0 || h->apply_cvar_on[i] == -2) && h->apply_cvar_shadow[i] &&
+            wr(pid, h->apply_cvar_shadow[i], h->apply_cvar_was[i], sizeof h->apply_cvar_was[i]) != 0)
+            ok = 0;
     if (h->apply_transient_on > 0 && game->direct.cvar_rdg_transient &&
         wr(pid, h->base + game->direct.cvar_rdg_transient, &h->apply_transient_was, 4) != 0)
         ok = 0;
